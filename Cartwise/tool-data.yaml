@@ -1,0 +1,287 @@
+name: "Cartwise"
+slug: "cartwise"
+short_description: "Grocery shopping through your AI on Swiggy Instamart and Zepto: search, cart and safe Cash on Delivery orders."
+long_description: |
+  Cartwise connects your AI to your own Swiggy Instamart and Zepto accounts through their official MCP servers.
+  Pick a delivery address, search products with live prices and stock, manage your cart without losing
+  items, see the full bill with every fee, and place Cash on Delivery orders only after you review a
+  preview and confirm it. Compare prices across shops and watch products for price drops or coming
+  back in stock. Your shop logins are kept encrypted by Tool Store.
+version: "1.0.0"
+content_rating: "everyone"
+
+categories:
+  - "shopping"
+  - "productivity"
+tags:
+  - "groceries"
+  - "swiggy"
+  - "instamart"
+  - "zepto"
+  - "quick-commerce"
+  - "cart"
+  - "india"
+
+website: "https://toolstore.com"
+support_email: "support@toolstore.com"
+
+pricing:
+  type: "free"
+
+functions:
+- name: connect_shop
+  description: Start logging in to a shop ('instamart' or 'zepto'). Returns a link the user opens to log in with phone + OTP.
+  actions:
+  - connect shop
+  parameters:
+    type: object
+    properties:
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: connection_status
+  description: Show which shops are connected and when each login expires.
+  actions:
+  - connection status
+  parameters:
+    type: object
+    properties: {}
+- name: disconnect_shop
+  description: Log out of a shop and delete the saved login from Cartwise.
+  actions:
+  - disconnect shop
+  parameters:
+    type: object
+    properties:
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: list_addresses
+  description: List the user's saved delivery addresses on a shop so they can pick one.
+  actions:
+  - list addresses
+  parameters:
+    type: object
+    properties:
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: set_delivery_address
+  description: Use this saved address for prices, stock and orders on the shop until the user picks another.
+  actions:
+  - set delivery address
+  parameters:
+    type: object
+    properties:
+      address_id:
+        type: string
+        description: An id from list_addresses.
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - address_id
+- name: search_products
+  description: Search a shop for one or many products in one go at the chosen address; returns sizes, MRP, offer price and stock.
+  actions:
+  - search products
+  parameters:
+    type: object
+    properties:
+      queries:
+        type: array
+        description: One or more products to look for (up to 15), e.g. ['amul butter', 'bread'].
+        items:
+          type: string
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - queries
+- name: get_cart
+  description: 'Show the cart on a shop: items, full bill with fees, and the amount to pay.'
+  actions:
+  - get cart
+  parameters:
+    type: object
+    properties:
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: add_to_cart
+  description: Add one or many product variants to the cart in a single update; items already in the cart are kept.
+  actions:
+  - add to cart
+  parameters:
+    type: object
+    properties:
+      items:
+        type: array
+        description: Items to add in one go (up to 15).
+        items:
+          type: object
+          properties:
+            item_id:
+              type: string
+              description: The variant's item_id from search_products.
+            sku_id:
+              type: string
+              description: The variant's sku_id from search_products (Zepto needs it).
+            quantity:
+              type: integer
+              description: How many to add (1-10).
+              default: 1
+          required:
+          - item_id
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - items
+- name: remove_from_cart
+  description: Remove one item from the cart; every other item stays.
+  actions:
+  - remove from cart
+  parameters:
+    type: object
+    properties:
+      item_id:
+        type: string
+        description: The variant's item_id from search_products or get_cart.
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - item_id
+- name: preview_order
+  description: Show the final bill, address and payment (Cash on Delivery) and get a 5-minute confirmation code. Places nothing.
+  actions:
+  - preview order
+  parameters:
+    type: object
+    properties:
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: place_order
+  description: Place the order the user just approved, using the code from preview_order. Refused if the cart changed since.
+  actions:
+  - place order
+  parameters:
+    type: object
+    properties:
+      confirmation_code:
+        type: string
+        description: The code preview_order returned, used only after the user said yes.
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - confirmation_code
+- name: list_orders
+  description: Recent orders on a shop (Instamart keeps 15 days); active_only for orders still on the way; cursor for older pages.
+  actions:
+  - list orders
+  parameters:
+    type: object
+    properties:
+      active_only:
+        type: boolean
+        description: Only orders still on the way.
+        default: false
+      cursor:
+        type: string
+        description: Cursor from the previous page for older orders.
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+- name: compare_prices
+  description: 'Compare products across every connected shop: same item by name and pack size, prices, unit prices, cheaper shop.'
+  actions:
+  - compare prices
+  parameters:
+    type: object
+    properties:
+      queries:
+        type: array
+        description: Products to compare across shops (up to 15).
+        items:
+          type: string
+    required:
+    - queries
+- name: add_to_watch_list
+  description: Watch a product for price drops and coming back in stock.
+  actions:
+  - add to watch list
+  parameters:
+    type: object
+    properties:
+      item_id:
+        type: string
+        description: The variant's item_id from search_products or get_cart.
+      query:
+        type: string
+        description: The search text that found the item; it is re-run to check the item.
+      shop:
+        type: string
+        description: 'Which shop to use: ''instamart'' (Swiggy Instamart) or ''zepto''.'
+        default: instamart
+    required:
+    - item_id
+    - query
+- name: remove_from_watch_list
+  description: Stop watching a product.
+  actions:
+  - remove from watch list
+  parameters:
+    type: object
+    properties:
+      watch_id:
+        type: string
+        description: An id from list_watch_list.
+    required:
+    - watch_id
+- name: list_watch_list
+  description: Show watched products with their last known price and stock.
+  actions:
+  - list watch list
+  parameters:
+    type: object
+    properties: {}
+- name: check_watch_list
+  description: Re-check watched products (each at most every 15 minutes) and report back-in-stock items and price drops.
+  actions:
+  - check watch list
+  parameters:
+    type: object
+    properties: {}
+- name: get_settings
+  description: Show the user's Cartwise settings, such as their own maximum order value (none by default).
+  actions:
+  - get settings
+  parameters:
+    type: object
+    properties: {}
+- name: update_settings
+  description: Set the user's own maximum order value in rupees; 0 turns the limit off.
+  actions:
+  - update settings
+  parameters:
+    type: object
+    properties:
+      max_order_value:
+        type: number
+        description: Highest order total in rupees; 0 turns the limit off.
+    required:
+    - max_order_value
