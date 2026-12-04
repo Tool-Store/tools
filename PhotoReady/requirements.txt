@@ -1,0 +1,13 @@
+anyio==4.13.0
+httpx==0.28.1
+img2pdf==0.6.3
+mcp==1.27.2
+mediapipe==1.2.3
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-contrib-python==5.1.0.95
+pikepdf==10.18.3
+pillow==13.0.0
+pillow-heif==1.9.0
+pydantic==2.13.4
+python-dotenv==1.2.2

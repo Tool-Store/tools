@@ -1,0 +1,223 @@
+# PLAN.md
+
+## Tool goal
+
+Turn a normal phone photo or scan into a file an official form accepts (US and India), with the
+person's face never changed, using only open-source libraries running in the tool's own container.
+
+## Current state
+
+- Phases 1 and 2 done and checked against the local backend; quality round mostly done (see below): 9 MCP functions, 155 unit tests,
+  `ruff check` clean. Next: phase 3 (upload link, storage owner check).
+- Blur cut-off is set cautiously from measurements; tune it on original full-size camera photos.
+- Full pipeline tried on 5 photos (straightening, window face search, ISNet + snap + largest region):
+  tilts of 3-12 degrees levelled, 0 person pixels changed, chat-compressed photos correctly flagged as
+  too small. Seen: people or plants touching the person in busy backgrounds stay attached; MediaPipe
+  misses small faces in tall photos unless square windows are searched (done in `face_detect.py`).
+- Model chosen: ISNet (`isnet-general-use`). Compared on 3 real photos (CPU):
+
+  | Model | Time / photo | Peak memory | Result |
+  |---|---|---|---|
+  | u2net_human_seg | 0.5 s | 1.2 GB | Background blobs left around curly hair |
+  | isnet-general-use | 1.2 s | 1.8 GB | Hair close to BiRefNet; small stray bits on busy backgrounds |
+  | birefnet-general-lite | 11-15 s | 11.8 GB | No better than ISNet |
+  | birefnet-portrait | 21-24 s | 12.4 GB | Best hair; too slow and heavy for the container |
+
+- ISNet's mask peaks at 254 over the face, so values >= 230 are snapped to fully opaque; with that,
+  0 person pixels change.
+- Eye line at 62% from the bottom (US rule 56-69%) and head at 60% of the height gave correct framing.
+- Refusals needed: source smaller than the output, shoulders cut off at the photo edge, more than one
+  face, blurry photo. Hats, glasses and expression are left to the AI (`prompts/usage.md`).
+
+## Files
+
+See `ARCHITECTURE_INDEX.md` for every file and what it does.
+
+## Working rules per phase
+
+- Tests first (happy path, failure path, edge cases), confirm they fail, then the smallest code that
+  passes them.
+- `pytest` and `ruff check` pass before a task is ticked; docs updated in the same change.
+
+## Phases
+
+### Phase 0 - Quality check (scratch environment, no repo code)
+- [ ] Confirm each v1 preset from its official page; record URL and check date
+- [x] Compare rembg models on real photos: edge quality, time per photo, memory use (ISNet chosen)
+- [x] MediaPipe landmarks for chin, crown (top of mask) and eye line; framing checked against the US visa rule
+- [x] Minimum source size: the crop area must be at least the output size; smaller sources are refused
+- [ ] Full pipeline (ISNet + snap + largest-region cleanup + tilt straightening + blur check) on 1-2
+      original full-size camera photos
+- Check: side-by-side outputs reviewed; person-pixel check reports 0 changed (done on 3 photos)
+
+### Phase 1 - Tool skeleton, storage and file actions
+- [x] `constants.py`, `toolstore_client.py`, `file_store.py`, `conversions.py`, `server.py`
+- [x] `list_my_files`, `delete_my_files`, `resize_to_spec`, `compress_pdf`, `photos_to_pdf`
+- [x] `image_fit.py`: exact pixels + highest JPEG quality within the KB range (binary search); EXIF
+      rotation applied, wide-gamut photos converted to sRGB, all metadata (including GPS) removed;
+      upscaling refused
+- [x] `pdf_files.py`: shrink a PDF (lossless re-save first, then image re-encoding by quality, then
+      resolution); photos merged into one PDF (fit, A4 or Letter)
+- [x] 24-hour cleanup of uploads and results whenever files are listed or a result is saved
+- [x] Safety: file names limited to `uploads/` and `results/` with plain characters; the JWT is never
+      sent to signed storage URLs; files over 15 MB refused before download; image work off the event loop
+- [x] Local run: server on localhost:8011 against the local backend (localhost:5000, real storage).
+      Over MCP: 2 photos uploaded, listed, resized to 400x400 under 60 KB (no EXIF), upscale refused,
+      merged into a 2-page A4 PDF, PDF compressed from 77.5 KB to 24.7 KB, unsafe name refused, all
+      files deleted. 8/8 checks passed; test files removed.
+- Found in the local run: `compress_pdf` gave up when the first shrink step could not make an image
+  smaller (pages already at about quality 85) and blamed "mostly text". Now it stops early only when
+  the PDF has no re-encodable images, and each failure gives its real reason. Regression test added.
+- Check: 64 unit tests pass (`pytest`), `ruff check` clean
+- Check: unit tests per file with fake storage; `ruff check` clean
+
+### Phase 2 - ID photos, print sheet, signatures
+- [x] Presets confirmed from official pages (State Department, Passport Seva ICAO guideline, UPSC
+      instructions, SSC notice of 1 Dec 2025); PAN dropped (no official digital rule, agencies disagree)
+- [x] `presets.py`, `face_detect.py`, `face_frame.py`, `cutout.py`, `id_photo.py`, `signature.py`
+- [x] `list_presets`, `make_id_photo`, `make_print_sheet`, `prepare_signature`
+- [x] ISNet run directly with onnxruntime (same preprocessing as rembg; rembg and its scipy/numba
+      stack not needed)
+- [x] Tilt straightening up to 15 degrees; mask keeps only the region containing the face
+- [x] Background kept when already plain and light, otherwise replaced with white
+- [x] Refusals: no face, people of similar size, head turned, tilted over 15 degrees, blurry, too small,
+      shoulders cut off; signature not found; UPSC signature count warning
+- [x] Test fixtures: three public-domain NASA portraits (`tests/fixtures/README.md`)
+- [x] Local backend run (localhost:5000, real storage) over MCP: presets listed; US visa from a
+      public-domain 960 x 1200 portrait tilted 4.4 degrees (600 x 600, 156 KB, head 0.60, eyes 0.625,
+      background replaced); US passport print sheet 1800 x 1200 with 6 copies; SSC signature 709 x 236,
+      19 KB; group photo and unknown preset refused; all files deleted. 8/8 passed.
+- Found in the local run:
+  - A tightly cropped portrait was refused as "shoulders cut off". Framing now starts at the target head
+    share and, only if the person would run off the photo edge, frames tighter within the preset's range.
+  - Straightening kept the canvas size and silently dropped the corners. The canvas now grows, the
+    pixels that came from the photo are tracked, and a person running into the rotation fill counts as
+    cut off (a corner sliver under 0.1% of the crop is ignored).
+  - US print size was written as 51 mm; 2 in is 50.8 mm, so copies were 602 px and only 2 fit on the
+    sheet instead of 6. Fixed, with a test through the real presets.
+  - Faint mask haze along the straightened photo's old edge showed as a grey streak on the white
+    background. Soft mask values are now kept only next to the person.
+- Found while building:
+  - The group photo had 0 faces found on the whole image and 1 in the first window, so all windows
+    are searched and faces counted; a group photo would otherwise have been accepted.
+  - People far behind the person counted as a second person; only faces at least 60% of the main
+    face's size count now.
+  - Edge-strength blur scores depend on photo contrast (a sharp photo scored below a blurred one), so
+    the re-blur method (Crete et al.) is used: sharp 0.28-0.57, blurred by 3% of face width 0.68-0.84;
+    cut-off 0.72.
+  - Head turn measured after straightening: facing the camera 0.01-0.09, slight turn 0.15-0.17,
+    angled pose 0.26; cut-off 0.20.
+  - A single thin signature on white is under UPSC's 20 KB minimum, so the real paper is kept then.
+- Check: 136 unit tests (including "person pixels unchanged") pass, `ruff check` clean; rendered
+  results checked by eye for US visa (head 0.60, eyes 0.62), India passport (head 0.81) and UPSC
+  (head 0.76)
+
+### Quality round (before phase 3)
+- Test set in `quality_check/` (git-ignored): 45 people photos from Wikimedia Commons categories
+  (selfies, passport photographs, sunglasses, children, backlit, low light, profiles, face masks),
+  licences checked automatically and listed in `quality_check/sources.md`, plus 6 generated signature
+  photos. Results per photo in `quality_check/results/`, overview in `REPORT.md` and `contact_sheet.jpg`.
+  Photos not suitable for an office (revealing clothing, weapons, people in bed) were removed.
+- Every refusal reviewed by eye: no good photo wrongly refused apart from the open items below.
+- [x] Sunglasses and covered eyes refused (darker eye over cheek brightness; bare eyes and clear
+      glasses 0.43-0.81, camera over an eye 0.02, dark glasses about 0.2; cut-off 0.35)
+- [x] Closed eyes refused (MediaPipe blink score; open eyes 0.01-0.37; cut-off 0.6). No real
+      closed-eye photo in the test set yet.
+- [x] Signatures: underline no longer counted as a second signature (only tall bands count), shadows
+      evened out before finding ink, table and page edges ignored, ink colour kept, real-paper
+      fallback padded with the paper's colour
+- [x] Clothes lost by the cutout (white shirt on a light wall gave a "floating head"): body below the
+      chin is checked; original background kept if light and plain, otherwise refused
+- [x] Selfie segmenter cross-check (`cutout.py`): fills in light clothes the cutout doubted, clears
+      people behind and objects away from the person. Runs on a square window around the face, padded
+      with grey so narrow photos are not distorted.
+- [x] People behind the person no longer cause "Found 2 people" after straightening: the one-person
+      rule runs on the original photo, then the same face is followed (`rotated_point`)
+- Open:
+  - Busy background showing through gaps in curly or loose hair leaves a faint tint
+  - Someone standing directly behind and overlapping the person can leave a faint trace
+  - Tightly cropped photos are refused for the square US formats ("step back")
+  - Blur and blink cut-offs to be confirmed on original camera photos and a real closed-eye photo
+- Check: 155 unit tests pass, `ruff check` clean; batch run of all test photos reviewed by eye
+
+### Phase 3 - Upload link and page
+- [x] Backend (`feature/adity/tool-upload-links`): `apps/dev_api/tool_upload_links/` creates a link with
+      the user's JWT (own folder only), and the page reads it and uploads one file at a time with the
+      token alone; 15 minutes, 10 files, 15 MB, JPEG/PNG/WebP/HEIC/PDF checked by content; only a hash of
+      the token is stored. Files land in `uploads/<name>-<6 hex>.<ext>` in the user's PhotoReady folder.
+      The upload goes through the backend, so no bucket CORS change is needed.
+- [x] Backend: `/tool-storage` and `/tool-user-data` refuse another user's files and records
+      (`core/auth/ownership.py`); listing all users of a tool needs the tool's developer or an admin
+- [x] Webapp (`feature/adity/tool-upload-links-ui`): public `/upload/{token}` page (not indexed, no
+      referrer), per-file progress, every link and file state handled
+- [x] `get_upload_link` in the tool (`toolstore_client.create_upload_link`, `FileStore.upload_link`):
+      returns the link plus the next step for the AI (call `list_my_files` when the user is done)
+- [x] Live check (2026-12-04, laptop browser, local backend and Webapp): `get_upload_link` over MCP →
+      upload page → `uploads/passss-76d383.jpg` listed by `list_my_files` → `make_id_photo` refused it
+      as too small (26 KB, head 390 px of the 600 px needed) with the retake message; a 960 x 1200 portrait
+      uploaded through the same link → US visa 600 x 600, 149 KB, head 0.60, eyes 0.625, straightened
+      4.4 degrees, background replaced; `make_print_sheet` → 1800 x 1200 at 300 dpi with 6 copies.
+      Found and fixed on the backend: `upload_file` never set the content type, so storage refused photos.
+- [x] Review fixes: backend refuses names with "/" or ".." in storage paths (a tool slug like
+      `photoready/victim/uploads` reached another user's folder) and makes links only for published tools;
+      user-facing errors say AiToolStore; the server test's fake files are dated with the real clock (a fixed
+      date made `test_list_and_delete` fail once a day had passed)
+- [ ] Local link testing now needs a published `tools` record for PhotoReady in the dev database
+- [ ] Upload from a phone (needs the laptop's LAN address in the local settings)
+- Check: 97 backend Dev API tests (ownership, upload links, storage content type), Webapp `tsc`/`eslint`/`next build` clean,
+  159 PhotoReady tests, `ruff check` clean
+
+### Phase 4 - Package and publish to dev
+- [ ] `tool-data.yaml`, `Dockerfile` (models baked in), `requirements.txt`, `.env.example`,
+      `README.md`, `prompts/usage.md`
+- [ ] Container memory check (model size and peak use)
+- [ ] Publish from the dev console; end-to-end run from ChatGPT and Claude
+- Check: real photo -> US visa file (600x600, <= 240 KB, white, no halo) through Tool Store
+
+## Later (not in v1)
+
+### Direct photo handoff (no upload page where the AI app allows it)
+- Goal: where the AI app can pass the user's photo on by itself, the user just attaches or names the
+  photo; everywhere else the upload link stays the way in.
+- Which apps can and cannot:
+  - ChatGPT: can, through the Apps SDK file inputs (`openai/fileParams`): the tool declares a file
+    input and ChatGPT passes the attached file as a temporary download URL
+  - Desktop agents that run commands (Claude Code, Cursor, Claude Desktop with file access): can upload
+    a file from the user's computer themselves
+  - Claude.ai chat, mobile apps and other chat apps: cannot; they never hand files to outside tools, so
+    the upload link remains
+- Part A, desktop agents:
+  - [ ] Backend: new setting `DEV_API_PUBLIC_URL` (the Dev API's public address); `POST /tool-upload-links`
+        also returns `api_upload_url` (`DEV_API_PUBLIC_URL` + `/v1/tool-upload-links/{token}/files`), left
+        out when the setting is not set so nothing breaks before deployment config has it
+  - [ ] Deployment config: set `DEV_API_PUBLIC_URL` per environment (local `http://127.0.0.1:5000/dev_api`,
+        dev k8s `https://dev-api.thetoolstore.ai`); a deployment change, done by whoever manages deployments
+  - [ ] PhotoReady: `get_upload_link` passes `api_upload_url` on; the next step tells an AI that can run
+        commands and has the photo as a local file to upload it itself (one file per request, form field
+        `file`) instead of asking the user to open the page
+  - Check: Claude Code uploads a local photo through `api_upload_url` and runs `make_id_photo` without the
+    user opening a page; without the setting the field is absent and the page flow still works
+- Part B, ChatGPT direct attach:
+  - [ ] Research first: current Apps SDK reference for file inputs (exact `_meta` shape on the tool
+        definition, what ChatGPT sends: download URL, file id, size and type, how long the URL works,
+        whether it is the original file or a resized copy); sources found so far disagree
+  - [ ] MCP API: let the tool definition's `_meta` file declaration through to ChatGPT (today tool
+        definitions and results are reduced to plain fields); scoped so other clients see no change
+  - [ ] PhotoReady: optional file input on `make_id_photo`, `make_print_sheet`, `prepare_signature`,
+        `resize_to_spec`, `compress_pdf`; the tool downloads the file from the URL ChatGPT gives (same 15 MB
+        limit and content checks as the upload link), stores it in `uploads/` and carries on as today
+  - [ ] Safety: only download from the URL in the declared file input; never follow other URLs from the
+        AI; refuse if the download is not an accepted image or PDF
+  - Check: in ChatGPT, attach a photo and ask for a US visa photo; result made with no link opened; the
+    same request from Claude still offers the upload link
+- Plan-before-code for each part (backend and MCP API changes) is shared for approval before work starts.
+
+### Other
+- Aadhaar masking, name and date printed on exam photos
+
+## Risks
+
+- Edge quality on busy backgrounds: ISNet can leave small stray bits; largest-region cleanup handles
+  most, and the AI is told to suggest a plain wall.
+- Form rules change: presets carry a last-checked date and source URL.
+- Upload step adds friction until direct file attach is available.
