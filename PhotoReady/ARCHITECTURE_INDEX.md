@@ -1,8 +1,7 @@
 # ARCHITECTURE_INDEX.md (Tool Architecture Map)
 
 Files are added phase by phase (see PLAN.md); this map is updated whenever a file is added or
-renamed. Not built yet: `prompts/usage.md`, `tool-data.yaml`,
-`Dockerfile`, `README.md` (phase 4).
+renamed.
 
 ## Tool tree
 
@@ -18,13 +17,19 @@ renamed. Not built yet: `prompts/usage.md`, `tool-data.yaml`,
 ├─ pdf_files.py          # Merge photos into a PDF; shrink a PDF (lossless first, then image re-encoding)
 ├─ face_detect.py        # MediaPipe face points (window search for small faces), one-person rule, blink, eye shade, blur
 ├─ face_frame.py         # Tilt, head turn, top of head, crop box for a preset, "person cut off at photo edge" (pure)
-├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person)
+├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, tidies hair and shoulder outlines when wall shows in the hair
+├─ edge_colour.py        # takes the old background's colour out of see-through hair edges before they go on white
 ├─ id_photo.py           # ID photo pipeline (straighten -> checks -> mask -> frame -> fit) and 4x6 print sheets
 ├─ signature.py          # Find ink, crop, paper to white (or real paper if under minimum KB), size; UPSC line count
 ├─ models/               # Model files, not committed: isnet-general-use.onnx, face_landmarker.task,
-│                        #   selfie_multiclass_256x256.tflite
+│                        #   selfie_multiclass_256x256.tflite (the image downloads them, see Dockerfile)
+├─ prompts/usage.md      # Guidance for AIs: upload flow, which function, pass on warnings, never work around refusals
 ├─ tests/                # One test_<file>.py per code file; fake storage + generated images in conftest.py;
 │  └─ fixtures/          # Public-domain NASA portraits (sources and licences in fixtures/README.md)
+├─ tool-data.yaml        # Tool Store listing, functions, runtime_resources (2 GB, 1 CPU)
+├─ Dockerfile            # Python 3.12 slim + libGL; models downloaded at build and SHA-256 checked; non-root
+├─ .dockerignore         # Keeps .env, models/, tests/, quality_check/ out of the image
+├─ README.md             # Overview, runtime needs, local run, packaging the upload zip
 ├─ requirements.txt      # Pinned direct dependencies
 ├─ .env.example          # Local settings (local backend URL)
 ├─ .gitignore            # models/, quality_check/ (local test photos and results, never committed)
@@ -35,9 +40,11 @@ renamed. Not built yet: `prompts/usage.md`, `tool-data.yaml`,
 
 1. AI client -> `server.py` function -> preset or input checked -> current user from Tool Store
    headers (`.env` locally).
-2. `conversions.py` reads the file through `file_store.py` and runs the work in a worker thread.
+2. `conversions.py` reads the file through `file_store.py` and runs the work in a worker thread, one job at a
+   time so two big photos never share the tool's memory.
 3. ID photo: `id_photo.py` -> `face_detect.py` (find face, straighten, blur) -> `face_frame.py`
-   (tilt, turn, crop box from `presets.py`) -> `cutout.py` (mask) -> frame -> `image_fit.py`
+   (tilt, turn, crop box from `presets.py`) -> `cutout.py` (mask) -> frame (`edge_colour.py` on
+   hair edges when the background is replaced) -> `image_fit.py`
    (exact pixels and KB).
 4. `file_store.py` saves the result and returns a 1-hour download link; files older than 24 hours
    are deleted whenever files are listed or a result is saved.

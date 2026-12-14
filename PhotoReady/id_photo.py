@@ -8,13 +8,16 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from constants import (
+    EYE_SHADE_WARNING_BELOW,
     LIGHT_WALL_MAX_SPREAD,
     LIGHT_WALL_MIN_BRIGHTNESS,
+    MAX_BACKGROUND_IN_HAIR,
     MAX_BLINK_SCORE,
     MAX_BLUR_SCORE,
     MAX_TARGET_KB,
     MAX_TILT_DEGREES,
     MAX_TURN_RATIO,
+    MAX_WORKING_SIDE,
     MIN_BODY_SHARE,
     MIN_EYE_SHADE,
     MIN_STRAIGHTEN_DEGREES,
@@ -22,14 +25,17 @@ from constants import (
     PLAIN_BACKGROUND_MIN_BRIGHTNESS,
     PRINT_JPEG_QUALITY,
     PRINT_SHEET_PX,
+    TIDY_HAIR_FROM,
 )
-from cutout import person_mask
+from cutout import background_in_hair, person_mask, tidy_hair_edge, tidy_shoulders
+from edge_colour import clean_edge_colours
 from face_detect import blur_score, find_face
 from face_frame import (
     CropBox,
     FaceGeometry,
     crop_box,
     cut_sides,
+    head_cut_off,
     head_top,
     tilt_degrees,
     turn_ratio,
@@ -48,6 +54,14 @@ _BODY_BAND_TOP, _BODY_BAND_BOTTOM = 0.3, 1.0
 # Size of the top corners of the crop (share of its height and width) used to judge the wall when the
 # original background is kept; the corners are clear of the head.
 _WALL_BAND_SHARE = 0.12
+_BUSY_HAIR_WARNING = (
+    "Some of the background behind your hair may still show as a faint patch. For a cleaner result, retake "
+    "the photo in front of a plain, light wall."
+)
+DARK_EYES_WARNING = (
+    "Your eyes look darker than usual in this photo. If you were wearing glasses or tinted lenses, take them "
+    "off and retake, because ID photos need both eyes clearly visible."
+)
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,7 @@ class IdPhoto:
     head_ratio: float
     eye_from_bottom: float
     background_replaced: bool
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,22 +84,29 @@ class PrintSheet:
 
 
 def make_id_photo(data: bytes, preset: PhotoPreset) -> IdPhoto:
-    image, face, angle, photo_area = _upright(open_image(data))
-    _check_pose(image, face)
+    image, face, angle, photo_area = _upright(_working_copy(open_image(data)))
+    eye_warnings = _check_pose(image, face)
     alpha = person_mask(image, face)
+    # Wall or clutter the cutout took for the person would show as a coloured patch on the new background.
+    if background_in_hair(image, alpha, face) > TIDY_HAIR_FROM:
+        alpha = tidy_shoulders(tidy_hair_edge(image, alpha, face), face)
     top_of_head = head_top(alpha, face)
     box = _fitting_box(face, top_of_head, preset, alpha, photo_area)
     _check_size(box, preset)
     if _body_share(alpha, face) < MIN_BODY_SHARE:
         framed, replaced = _original_frame(image, box), False
     else:
-        framed, replaced = frame_person(image, alpha, box)
+        framed, replaced = frame_person(image, alpha, box, face.width)
+    # Only a replaced background can leave old background behind as a patch in the hair.
+    busy_hair = replaced and background_in_hair(image, alpha, face) > MAX_BACKGROUND_IN_HAIR
+    warnings = eye_warnings + ((_BUSY_HAIR_WARNING,) if busy_hair else ())
     sized = framed.resize((preset.width_px, preset.height_px), Image.Resampling.LANCZOS)
     jpeg, _ = encode_jpeg_in_range(sized, preset.max_kb, preset.min_kb, preset.dpi)
     return IdPhoto(
         data=jpeg, width_px=preset.width_px, height_px=preset.height_px, straightened_degrees=round(angle, 1),
         head_ratio=round((face.chin_y - top_of_head) / box.height, 3),
         eye_from_bottom=round((box.bottom - face.eye_y) / box.height, 3), background_replaced=replaced,
+        warnings=warnings,
     )
 
 
@@ -121,11 +143,13 @@ def sheet_positions(sheet_px: tuple[int, int], photo_px: tuple[int, int]) -> lis
     ]
 
 
-def frame_person(image: Image.Image, alpha: np.ndarray, box: CropBox) -> tuple[Image.Image, bool]:
+def frame_person(
+    image: Image.Image, alpha: np.ndarray, box: CropBox, face_width: float
+) -> tuple[Image.Image, bool]:
     """The crop box filled from the photo. A plain light background is kept; otherwise it becomes white.
 
-    Wherever the mask is solid the original pixels are copied unchanged. Returns the frame and whether the
-    background was replaced.
+    Wherever the mask is solid the original pixels are copied unchanged; see-through edge pixels lose the old
+    background's colour before going on white. Returns the frame and whether the background was replaced.
     """
     left, top, right, bottom = box.rounded()
     inside = (max(0, left), max(0, top), min(image.width, right), min(image.height, bottom))
@@ -136,7 +160,8 @@ def frame_person(image: Image.Image, alpha: np.ndarray, box: CropBox) -> tuple[I
     if plain:
         filled, fill = pixels, tuple(int(v) for v in np.median(background, axis=0))
     else:
-        filled, fill = pixels * weight + 255.0 * (1 - weight), WHITE
+        person = clean_edge_colours(pixels, weight[..., 0] * 255, face_width)
+        filled, fill = person * weight + 255.0 * (1 - weight), WHITE
     frame = Image.new("RGB", (right - left, bottom - top), fill)
     frame.paste(Image.fromarray(np.rint(filled).astype(np.uint8)), (inside[0] - left, inside[1] - top))
     return frame, not plain
@@ -198,30 +223,51 @@ def rotated_point(point: tuple[float, float], size: tuple[int, int], angle: floa
     return new_width / 2 + cos * dx + sin * dy, new_height / 2 - sin * dx + cos * dy
 
 
-def _check_pose(image: Image.Image, face: FaceGeometry) -> None:
-    if turn_ratio(face) > MAX_TURN_RATIO:
-        raise ValueError("Your head is turned. Look straight at the camera with your whole face visible, then retake.")
+def check_eyes(face: FaceGeometry) -> tuple[str, ...]:
+    """Refuse covered eyes; warn when they are only darker than usual, as dark bare eyes and tinted lenses overlap."""
     if face.eye_shade < MIN_EYE_SHADE:
         raise ValueError("Your eyes are hidden or covered, for example by sunglasses, tinted glasses, a hand or a "
                          "phone. Uncover both eyes and retake.")
+    return (DARK_EYES_WARNING,) if face.eye_shade < EYE_SHADE_WARNING_BELOW else ()
+
+
+def _working_copy(image: Image.Image) -> Image.Image:
+    """Shrink very large photos so the cutout fits in the tool's memory; the result is far smaller anyway."""
+    if max(image.size) > MAX_WORKING_SIDE:
+        image.thumbnail((MAX_WORKING_SIDE, MAX_WORKING_SIDE), Image.Resampling.LANCZOS)
+    return image
+
+
+def _check_pose(image: Image.Image, face: FaceGeometry) -> tuple[str, ...]:
+    """Refuse photos an office would reject; returns warnings for borderline eyes."""
+    if turn_ratio(face) > MAX_TURN_RATIO:
+        raise ValueError("Your head is turned. Look straight at the camera with your whole face visible, then retake.")
+    warnings = check_eyes(face)
     if face.blink > MAX_BLINK_SCORE:
         raise ValueError("Your eyes look closed. Keep both eyes open and look at the camera, then retake.")
     if blur_score(image, face) > MAX_BLUR_SCORE:
         raise ValueError("The photo is blurry. Hold the phone steady in good light and retake.")
+    return warnings
 
 
 def _fitting_box(
     face: FaceGeometry, top_of_head: int, preset: PhotoPreset, alpha: np.ndarray, photo_area: np.ndarray | None
 ) -> CropBox:
     """Target framing first; if the person runs off the photo edge there, frame tighter within the allowed range."""
+    if head_cut_off(alpha, face, photo_area):
+        raise ValueError("The top of your head is cut off in the photo. Retake with some space above your hair.")
     head_share = preset.head_target
     while head_share <= preset.head_ratio[1] - _HEAD_SHARE_STEP + 1e-9:
         box = crop_box(face, top_of_head, replace(preset, head_target=head_share))
         if not cut_sides(alpha, box, photo_area):
             return box
         head_share += _HEAD_SHARE_STEP
-    raise ValueError("Your shoulders are cut off at the edge of the photo. Step back so your head and shoulders "
-                     "fit with some space around them, then retake.")
+    # Filling the missing strip was tried and looked edited (straight cuts or streaks), so ask for a retake.
+    raise ValueError(
+        f"Your shoulders run off the edge of the photo, and {preset.label} needs space around them. Hold the "
+        "phone further away, or ask someone to take the photo, so your head and the top of your shoulders fit "
+        "with space on all sides, then retake."
+    )
 
 
 def _check_size(box: CropBox, preset: PhotoPreset) -> None:

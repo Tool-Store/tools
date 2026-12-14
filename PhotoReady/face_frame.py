@@ -84,6 +84,14 @@ def head_top(alpha: np.ndarray, face: FaceGeometry) -> int:
     return int(rows[0])
 
 
+def head_cut_off(alpha: np.ndarray, face: FaceGeometry, photo_area: np.ndarray | None = None) -> bool:
+    """Whether the hair runs into the top of the photo, or into the fill left by straightening, above the eyes."""
+    rows, cols = slice(0, int(face.eye_y)), slice(max(0, int(face.left_x)), int(face.right_x) + 1)
+    if (alpha[0, cols] > _PERSON_LEVEL).any():
+        return True
+    return photo_area is not None and _touches_fill(alpha[rows, cols], photo_area[rows, cols])
+
+
 def crop_box(face: FaceGeometry, head_top_y: float, preset: PhotoPreset) -> CropBox:
     """Box with the preset's aspect ratio where the head fills the target share and the eyes sit in range."""
     height = (face.chin_y - head_top_y) / preset.head_target

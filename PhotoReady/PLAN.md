@@ -167,11 +167,106 @@ See `ARCHITECTURE_INDEX.md` for every file and what it does.
 - Check: 97 backend Dev API tests (ownership, upload links, storage content type), Webapp `tsc`/`eslint`/`next build` clean,
   159 PhotoReady tests, `ruff check` clean
 
+### Quality round 2 - make photo results solid before dev
+Stage 1 runs locally; nothing is published until A-C are done.
+- A. Busy backgrounds (faint tint between curly or loose hair, traces of a person standing behind)
+  - [x] A1. Focused test set in `quality_check/` (office-safe): curly or loose hair in front of trees,
+        cafes, crowds; a person standing right behind
+        - 15 new photos in `quality_check/busy/` (licences in `sources.md`) plus the earlier selfies and
+          real phone photos; 19 of them pass the pose and one-person checks and are measured
+  - [x] A2. Measure the problem with numbers so fixes can be compared: background colour left inside
+        the hair area, leftover pieces not joined to the person; baseline recorded
+        - tint: background-coloured soft pixels in the head zone, weighted by visibility and distance
+          from white, per 1000 head pixels; loose: mask not joined to the face; bridge: mask joined
+          only through a thin neck (both per 1000 crop pixels)
+        - Baseline (`quality_check/busy_measure/baseline.csv`): tint 0.4-12.0, worst on real phone
+          photos (8.0, 9.4, 12.0 against a mirror frame, plants and a dark wall); stock portraits 1.5-4.3;
+          loose at most 0.2 and bridge 0 everywhere, so the existing clean-up already removes stray
+          shapes. Fixes target tint first
+        - Close-ups match the numbers: grey haze or green tint beside loose hair; light-wall rims are
+          invisible and score low
+  - [x] A3. Try one fix at a time, measured on the set: colour clean-up of soft hair-edge pixels (solid
+        person pixels untouched); cutting shapes joined to the person only by a thin bridge; the
+        BiRefNet portrait model on a small crop around the hair only (time and memory measured)
+        - Blur fusion colour clean-up (Forte and Pitie, 2021): tint down on every photo, most by 40-75%
+        - Fading see-through mask far from the solid person: ghost patches gone (haze 2.2-2.9 to 0),
+          no change on other photos
+        - Colour trim in the hair zone: dropped, mixed numbers and a ragged look
+        - BiRefNet: dropped; phase 0 outputs keep the same patch above curly hair as ISNet, and the
+          selfie segmenter's hair class covers it too, so a bigger model would not fix it
+        - Thin-bridge cutting: not needed, bridge was 0 everywhere
+  - [x] A4. Keep the best, with tests, and the "person pixels unchanged" check still passing
+        - `edge_colour.py` (blur fusion, used only when the background is replaced) and
+          `cutout.fade_far_soft_edges`; 3 new tests, 162 pass
+        - Shipped code: tint before -> after 12.0 -> 3.9, 9.4 -> 4.5, 8.0 -> 4.1 on the worst phone
+          photos, every photo lower, haze 0; full quality set gives the same results and the same
+          average time (0.87 s)
+        - Blurred leaves directly behind curly hair can be marked solid by every model and stay as a
+          pale patch. The photo is still made, with a warning asking for a plain wall:
+          `cutout.background_in_hair` vs `MAX_BACKGROUND_IN_HAIR` (0.23), passed to the AI in
+          `warnings`. Only the leafy-curls photo is flagged (0.28); a cap against snow scored 0.18 and
+          all others 0.00-0.10. One real case so far, so the cut-off is re-checked in C3
+- B. Tight selfies refused for the square US formats
+  - [x] B1. Count refusals on real selfies; try extending a plain background beside the shoulders
+        instead of refusing; side-by-side results for a decision
+        - At the tightest allowed framing 4 of 23 usable photos are refused for the US formats, 1 for
+          India; three are shoulders or the straightening corner, one is the top of the head
+        - Filling the missing strip was tried: white fill leaves straight cut lines, extending the
+          edge leaves streaks; both look edited, so the refusal stays (decided)
+        - Clearer messages instead: the shoulders message names the format and says to hold the phone
+          further away or ask someone; hair touching the top of the photo or the straightening fill
+          (`face_frame.head_cut_off`) now says the top of the head is cut off
+- C. Check thresholds (blur, closed eyes, head turn, dark glasses)
+  - [ ] C1. Original camera photos through the upload link: sharp, slightly blurry, eyes closed,
+        glasses, sunglasses, low light
+  - [ ] C2. Re-measure and set the cut-offs in `constants.py`, with the measurements in the comments
+  - [ ] C3. Rerun the full test set plus the new photos: no wrong refusals, no bad photos accepted
+- Then: phase 4 (packaging, deployment checks, publish to dev), then testing through ChatGPT, Claude and
+  other AI apps with many photos, logging every result; each problem gets a test, a fix and a re-check.
+
 ### Phase 4 - Package and publish to dev
-- [ ] `tool-data.yaml`, `Dockerfile` (models baked in), `requirements.txt`, `.env.example`,
+- [x] `tool-data.yaml`, `Dockerfile` (models baked in), `requirements.txt`, `.env.example`,
       `README.md`, `prompts/usage.md`
-- [ ] Container memory check (model size and peak use)
+      - The platform builds the image from the uploaded zip (Cloud Build), runs it on Kubernetes with
+        streamable HTTP on port 8080 at `/mcp`, and caps uploads at 200 MB unpacked, so the Dockerfile
+        downloads the three models at build time and checks their SHA-256 (the segmenter URL pinned to
+        version 1 instead of `latest`); the zip is about 60 KB
+      - `.dockerignore` keeps `.env`, local models, tests and test photos out of the image; the image
+        runs as a non-root user
+      - `tool-data.yaml` functions and parameters checked against the server's own schemas (all match)
+- [x] Container memory check (model size and peak use)
+      - Default tool limit is 1 GB memory and half a CPU, with 45 s per call. Measured: the cutout
+        model alone about 850 MB; one 12 MP photo peaked at 2.1 GB and used 63 s of CPU
+      - Fixed in the tool: no onnxruntime memory pool and one thread (ISNet 19 s -> 3 s of CPU), hair
+        check on a scaled copy (35 s -> under 0.4 s, same scores). Now about 1.3 GB and 9 s of CPU
+      - Still over 1 GB, so the backend now lets a tool ask for up to 2 GB and 1 CPU
+        (`runtime_resources`); PhotoReady asks for both. That backend change must be deployed first
 - [ ] Publish from the dev console; end-to-end run from ChatGPT and Claude
+      - 1.0.0 on dev: uploads failed because dev's `TOOL_DATA_STORAGE_BUCKET` named a bucket that does
+        not exist (fixed in dev's environment), then every photo failed with `libEGL.so.1` missing:
+        MediaPipe also needs `libegl1` and `libgles2`, which the laptop had but the slim image did not
+      - 1.0.1 on dev: real 12 MP OnePlus photos (2600x4624) peaked at 2.48 GB and the container was
+        killed at 2 GB (the 1.3 GB above was measured on smaller test photos). A clear photo of a boy
+        with dark eyes narrowed by a smile was refused as "eyes covered" (0.333 against 0.35)
+      - 1.0.2: photos are worked on at 3000 px at most (`MAX_WORKING_SIDE`; same photo now 1.37 GB,
+        6 s), and image work runs one job at a time so an AI retry waits instead of doubling memory.
+        Eyes: below 0.28 refused, 0.28-0.35 accepted with a "remove tinted glasses" warning (bare eyes
+        0.315 and up, covered 0.02-0.26, light tinted sunglasses 0.31). Quality set: same accept or
+        refuse decision on all 90 photo runs; the boy's photo now gives a clean US visa photo
+      - 1.0.2 on dev: the photo worked; ChatGPT appended `utm_source=chatgpt.com` to the signed download
+        link, which breaks its signature (see "Short download links" below). The result still showed
+        pink wall above and beside the hair, a grey bin through loose hair and cables by the shoulder:
+        the cutout marked a band of wall as solid hair, so the soft-pixel fixes never reached it
+      - 1.0.3: photos whose hair check scores above `TIDY_HAIR_FROM` (0.15) get their outline tidied
+        (`cutout.tidy_hair_edge`, `cutout.tidy_shoulders`): above the ears, wall-coloured edge pixels,
+        flyaway strands and a thin solid band are trimmed and the edge softened; down to the chin,
+        see-through fringe beyond a hair's width fades; below the chin, thin strips and see-through
+        clutter go. The face oval is never trimmed and mask is only ever removed. Tried first and
+        dropped: trimming every photo (blonde hair notched, curls looked cut), colour-only removal
+        (notched an ear), a guided filter (blurred, left the pink). The pink-wall photo now comes out
+        clean in US and India formats at 1.32 GB and 6-9 s; every other test photo scores 0.08 or
+        less and is unchanged; quality set gives the same accept or refuse on all 90 runs
+      - A local Docker build was not possible on this network, so each release is checked on dev
 - Check: real photo -> US visa file (600x600, <= 240 KB, white, no halo) through Tool Store
 
 ## Later (not in v1)
@@ -211,6 +306,11 @@ See `ARCHITECTURE_INDEX.md` for every file and what it does.
   - Check: in ChatGPT, attach a photo and ask for a US visa photo; result made with no link opened; the
     same request from Claude still offers the upload link
 - Plan-before-code for each part (backend and MCP API changes) is shared for approval before work starts.
+
+### Short download links
+- ChatGPT adds `utm_source=chatgpt.com` to links it shows, which breaks a signed storage link. Plan: hand
+  the AI a short link on the website (like the upload link) that makes a fresh signed link and redirects.
+  Needs a small backend route; plan-before-code first
 
 ### Other
 - Aadhaar masking, name and date printed on exam photos

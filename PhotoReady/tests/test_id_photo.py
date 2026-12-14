@@ -1,4 +1,5 @@
 import io
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -8,10 +9,13 @@ from conftest import to_bytes
 from PIL import Image, ImageDraw, ImageFilter
 
 import id_photo
+from constants import MAX_WORKING_SIDE
 from cutout import person_mask
 from face_detect import find_face
-from face_frame import CropBox, tilt_degrees
+from face_frame import CropBox, FaceGeometry, tilt_degrees
 from id_photo import (
+    DARK_EYES_WARNING,
+    check_eyes,
     frame_person,
     make_id_photo,
     make_print_sheet,
@@ -60,9 +64,10 @@ def test_busy_background_is_replaced_with_white(frontal_bytes: bytes) -> None:
 
 
 def test_person_pixels_are_never_changed(frontal: Image.Image) -> None:
-    alpha = person_mask(frontal, find_face(frontal))
+    face = find_face(frontal)
+    alpha = person_mask(frontal, face)
 
-    framed, replaced = frame_person(frontal, alpha, CropBox(0, 0, frontal.width, frontal.height))
+    framed, replaced = frame_person(frontal, alpha, CropBox(0, 0, frontal.width, frontal.height), face.width)
 
     solid = alpha == 255
     assert replaced and solid.sum() > 10_000
@@ -107,6 +112,19 @@ def test_lost_clothes_on_busy_background_is_refused(frontal_bytes: bytes, monkey
 
     with pytest.raises(ValueError, match="clothes blend into the background"):
         make_id_photo(frontal_bytes, SMALL_VISA)
+
+
+def test_background_left_in_hair_gives_a_retake_warning(frontal_bytes: bytes, monkeypatch) -> None:
+    monkeypatch.setattr(id_photo, "background_in_hair", lambda image, alpha, face: 1.0)
+
+    result = make_id_photo(frontal_bytes, SMALL_VISA)
+
+    assert result.background_replaced
+    assert any("plain" in warning for warning in result.warnings)
+
+
+def test_clean_hair_edge_gives_no_warning(frontal_bytes: bytes) -> None:
+    assert make_id_photo(frontal_bytes, SMALL_VISA).warnings == ()
 
 
 def test_tilted_photo_is_straightened(frontal: Image.Image) -> None:
@@ -201,8 +219,16 @@ def test_refuses_when_shoulders_are_cut_off(frontal: Image.Image) -> None:
     face = find_face(frontal)
     tight = frontal.crop((int(face.left_x) - 15, 0, int(face.right_x) + 15, frontal.height))
 
-    with pytest.raises(ValueError, match="shoulders"):
+    with pytest.raises(ValueError, match=f"shoulders.*{re.escape(SMALL_VISA.label)}.*further away"):
         make_id_photo(to_bytes(tight, quality=95), SMALL_VISA)
+
+
+def test_refuses_when_top_of_head_is_cut_off(frontal: Image.Image) -> None:
+    face = find_face(frontal)
+    no_hair_top = frontal.crop((0, int(face.eye_y - face.width * 0.45), frontal.width, frontal.height))
+
+    with pytest.raises(ValueError, match="top of your head"):
+        make_id_photo(to_bytes(no_hair_top, quality=95), SMALL_VISA)
 
 
 def test_refuses_group_photo() -> None:
@@ -240,3 +266,49 @@ def test_print_sheet_is_4x6_at_300_dpi(frontal_bytes: bytes) -> None:
 def test_print_sheet_needs_a_printable_preset(frontal_bytes: bytes) -> None:
     with pytest.raises(ValueError, match="upload only"):
         make_print_sheet(frontal_bytes, photo_preset("us_visa"))
+
+
+def test_large_phone_photo_is_processed_at_a_capped_size(frontal: Image.Image, monkeypatch) -> None:
+    # Full 12 MP phone photos needed ~2.5 GB and got the 2 GB container killed.
+    scale = 4000 / max(frontal.size)
+    big = frontal.resize((round(frontal.width * scale), round(frontal.height * scale)), Image.Resampling.LANCZOS)
+    sizes = []
+    real_find_face = id_photo.find_face
+    monkeypatch.setattr(id_photo, "find_face", lambda image, **kw: sizes.append(image.size) or real_find_face(image, **kw))
+
+    make_id_photo(to_bytes(big, quality=90), SMALL_VISA)
+
+    assert max(sizes[0]) == MAX_WORKING_SIDE
+
+
+def _face_with_eye_shade(eye_shade: float) -> FaceGeometry:
+    return FaceGeometry(left_eye=(40.0, 50.0), right_eye=(60.0, 50.0), chin_y=90.0, left_x=30.0, right_x=70.0,
+                        nose_x=50.0, eye_shade=eye_shade)
+
+
+def test_dark_but_bare_eyes_get_a_warning_not_a_refusal() -> None:
+    # Dark brown eyes narrowed by a smile scored 0.33; light tinted sunglasses 0.31.
+    assert check_eyes(_face_with_eye_shade(0.31)) == (DARK_EYES_WARNING,)
+
+
+def test_clearly_visible_eyes_get_no_warning() -> None:
+    assert check_eyes(_face_with_eye_shade(0.5)) == ()
+
+
+def test_covered_eyes_are_still_refused() -> None:
+    with pytest.raises(ValueError, match="eyes are hidden or covered"):
+        check_eyes(_face_with_eye_shade(0.2))
+
+
+@pytest.mark.parametrize(("score", "tidied"), [(0.0, False), (0.5, True)])
+def test_hair_edge_is_tidied_only_when_wall_shows_in_the_hair(
+    frontal_bytes: bytes, monkeypatch, score: float, tidied: bool
+) -> None:
+    calls = []
+    monkeypatch.setattr(id_photo, "background_in_hair", lambda image, alpha, face: score)
+    monkeypatch.setattr(id_photo, "tidy_hair_edge", lambda image, alpha, face: calls.append(1) or alpha)
+    monkeypatch.setattr(id_photo, "tidy_shoulders", lambda alpha, face: calls.append(2) or alpha)
+
+    make_id_photo(frontal_bytes, SMALL_VISA)
+
+    assert calls == ([1, 2] if tidied else [])

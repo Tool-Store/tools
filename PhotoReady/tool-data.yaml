@@ -1,0 +1,196 @@
+name: "PhotoReady"
+slug: "photoready"
+short_description: "Turn a phone photo into a form-ready ID photo, signature or PDF, without changing your face."
+long_description: |
+  PhotoReady turns a normal phone photo or scan into a file an official form accepts: US passport and
+  visa photos, India passport and UPSC photos, SSC and UPSC signatures, resized images and PDFs at the
+  exact pixels, file size and background the form asks for.
+  It only crops, straightens, resizes, compresses and replaces a busy background with white. The face
+  is never redrawn, smoothed or retouched, unlike AI image editors. Blurry, tilted, group or too-small
+  photos are refused with a clear reason to retake. Everything runs inside the tool with open-source
+  models; no outside image service is called. Files are deleted after 24 hours.
+version: "1.0.3"
+content_rating: "everyone"
+
+categories:
+  - "productivity"
+  - "photo"
+tags:
+  - "passport photo"
+  - "visa photo"
+  - "id photo"
+  - "signature"
+  - "pdf"
+  - "resize"
+  - "compress"
+
+pricing:
+  type: "free"
+
+# The cutout model alone needs about 850 MB; one photo peaks at about 1.3 GB.
+runtime_resources:
+  memory: "2Gi"
+  cpu: "1"
+
+functions:
+  - name: "get_upload_link"
+    description: "Start here: a one-time link (15 minutes, up to 10 files) the user opens on their phone or computer to upload photos or PDFs."
+    actions:
+      - "get upload link"
+    parameters:
+      type: "object"
+      properties: {}
+
+  - name: "list_my_files"
+    description: "List the user's uploaded photos and PDFs and finished results, with size, age and when each is deleted."
+    actions:
+      - "list my files"
+    parameters:
+      type: "object"
+      properties: {}
+
+  - name: "delete_my_files"
+    description: "Delete one file, or all of the user's PhotoReady files now (they are deleted after 24 hours anyway)."
+    actions:
+      - "delete my files"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "One file to delete, as list_my_files shows it."
+        delete_all:
+          type: "boolean"
+          description: "True deletes every PhotoReady file of the user."
+
+  - name: "list_presets"
+    description: "List the forms PhotoReady makes photos and signatures for, with each form's official rules and source."
+    actions:
+      - "list presets"
+    parameters:
+      type: "object"
+      properties:
+        country:
+          type: "string"
+          enum: ["us", "in"]
+          description: "'us' or 'in'; leave out for all."
+
+  - name: "make_id_photo"
+    description: "Turn an uploaded photo into an ID photo that meets the form's rules, without editing the face. Refuses photos that would be rejected, with a reason to fix."
+    actions:
+      - "make id photo"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "A file name exactly as list_my_files shows it, e.g. 'uploads/photo.jpg'."
+        preset:
+          type: "string"
+          description: "Form to make the photo for: us_passport, us_passport_online, us_visa, us_dv_lottery, in_passport, in_upsc_photo."
+      required: ["file_name", "preset"]
+
+  - name: "make_print_sheet"
+    description: "A 4 x 6 inch print sheet with as many copies of the ID photo as fit, at true printed size, to print at any photo shop."
+    actions:
+      - "make print sheet"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "A file name exactly as list_my_files shows it, e.g. 'uploads/photo.jpg'."
+        preset:
+          type: "string"
+          description: "us_passport or in_passport."
+      required: ["file_name", "preset"]
+
+  - name: "prepare_signature"
+    description: "Turn a photo of a signature on paper into the form's signature file: cropped to the ink, paper white, exact pixels and size."
+    actions:
+      - "prepare signature"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "A file name exactly as list_my_files shows it, e.g. 'uploads/photo.jpg'."
+        preset:
+          type: "string"
+          description: "Form to make the signature for: in_upsc_signature, in_ssc_signature."
+      required: ["file_name", "preset"]
+
+  - name: "resize_to_spec"
+    description: "Make a JPEG at exact pixels and within a KB range, for forms not covered by a preset. Never enlarges or changes the person."
+    actions:
+      - "resize photo"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "A file name exactly as list_my_files shows it, e.g. 'uploads/photo.jpg'."
+        width_px:
+          type: "integer"
+          minimum: 50
+          maximum: 5000
+          description: "Exact output width in pixels."
+        height_px:
+          type: "integer"
+          minimum: 50
+          maximum: 5000
+          description: "Exact output height in pixels."
+        max_kb:
+          type: "integer"
+          minimum: 5
+          maximum: 10000
+          description: "Largest allowed file size in KB."
+        min_kb:
+          type: "integer"
+          minimum: 0
+          maximum: 10000
+          description: "Smallest allowed file size in KB (0 = none)."
+        fit:
+          type: "string"
+          enum: ["crop", "pad"]
+          description: "'crop' fills the frame (edges trimmed); 'pad' keeps the whole photo on white."
+      required: ["file_name", "width_px", "height_px", "max_kb"]
+
+  - name: "compress_pdf"
+    description: "Make a smaller copy of an uploaded PDF that fits under max_kb, keeping every page."
+    actions:
+      - "compress pdf"
+    parameters:
+      type: "object"
+      properties:
+        file_name:
+          type: "string"
+          description: "A file name exactly as list_my_files shows it, e.g. 'uploads/scan.pdf'."
+        max_kb:
+          type: "integer"
+          minimum: 5
+          maximum: 10000
+          description: "Largest allowed file size in KB."
+      required: ["file_name", "max_kb"]
+
+  - name: "photos_to_pdf"
+    description: "Combine uploaded page photos into one PDF, in the given order."
+    actions:
+      - "photos to pdf"
+    parameters:
+      type: "object"
+      properties:
+        file_names:
+          type: "array"
+          items: { type: "string" }
+          description: "Uploaded page photos in page order (1-20)."
+        page_size:
+          type: "string"
+          enum: ["fit", "a4", "letter"]
+          description: "'fit' sizes each page to its photo; 'a4' or 'letter' for paper."
+        max_kb:
+          type: "integer"
+          minimum: 5
+          maximum: 10000
+          description: "Optional size limit in KB."
+      required: ["file_names"]

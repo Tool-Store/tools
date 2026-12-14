@@ -1,13 +1,16 @@
 import io
+import time
 from dataclasses import replace
 from pathlib import Path
 
+import anyio
 import img2pdf
 import pikepdf
 import pytest
 from conftest import NOW, FakeStorage, noise_image, signed_paper, to_bytes
 from PIL import Image
 
+import id_photo
 from conversions import Conversions
 from file_store import FileStore
 from image_fit import FitMode, SizeSpec
@@ -65,6 +68,7 @@ async def test_make_id_photo_saves_photo_with_report(conversions: Conversions, f
     assert (result["width_px"], result["height_px"]) == (150, 150)
     assert result["background"] == "replaced with white"
     assert "issuing office" in result["check_before_use"]
+    assert result["warnings"] == []
     assert Image.open(io.BytesIO(fake_storage.files[result["file_name"]].data)).size == (150, 150)
 
 
@@ -100,3 +104,30 @@ async def test_photos_to_pdf_merges_uploads_in_order(conversions: Conversions, f
     with pikepdf.open(io.BytesIO(fake_storage.files[result["file_name"]].data)) as pdf:
         first_box = [float(v) for v in pdf.pages[0].mediabox]
     assert first_box[2] < first_box[3]
+
+
+async def test_photos_are_processed_one_at_a_time(conversions: Conversions, fake_storage: FakeStorage, monkeypatch) -> None:
+    # Two photos at once would each need over 1 GB of the tool's 2 GB, so a retry must wait its turn.
+    fake_storage.add("uploads/a.jpg", to_bytes(noise_image(200, 200)))
+    fake_storage.add("uploads/b.jpg", to_bytes(noise_image(200, 200)))
+    running, most = 0, 0
+
+    def slow_photo(data: bytes, preset) -> None:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        time.sleep(0.2)
+        running -= 1
+        raise ValueError("stop after timing")
+
+    monkeypatch.setattr(id_photo, "make_id_photo", slow_photo)
+
+    async def attempt(name: str) -> None:
+        with pytest.raises(ValueError, match="stop after timing"):
+            await conversions.make_id_photo(name, SMALL_VISA)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(attempt, "uploads/a.jpg")
+        group.start_soon(attempt, "uploads/b.jpg")
+
+    assert most == 1

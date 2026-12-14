@@ -1,0 +1,11 @@
+# Only the code and requirements go into the image; models are downloaded during the build.
+.env
+.env.*
+.venv/
+models/
+quality_check/
+tests/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.md

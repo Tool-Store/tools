@@ -6,6 +6,7 @@ from face_frame import (
     FaceGeometry,
     crop_box,
     cut_sides,
+    head_cut_off,
     head_top,
     tilt_degrees,
     turn_ratio,
@@ -64,6 +65,19 @@ def test_head_top_is_first_person_row_above_face() -> None:
 def test_head_top_needs_a_person() -> None:
     with pytest.raises(ValueError, match="person"):
         head_top(np.zeros((100, 100), dtype=np.uint8), _face())
+
+
+def test_head_cut_off_when_hair_reaches_the_top_or_the_straightening_fill() -> None:
+    alpha = np.zeros((1000, 1000), dtype=np.uint8)
+    alpha[380:1000, 430:570] = 255
+    assert not head_cut_off(alpha, _face())
+
+    alpha[0:380, 470:530] = 255
+    assert head_cut_off(alpha, _face())
+
+    tilted_top = np.ones((1000, 1000), dtype=bool)
+    tilted_top[:400] = False  # rotation fill reaching down to the hair
+    assert head_cut_off(np.where(np.arange(1000)[:, None] < 400, 0, alpha), _face(), tilted_top)
 
 
 def test_cut_sides_flags_body_running_out_of_photo() -> None:

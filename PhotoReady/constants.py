@@ -38,6 +38,13 @@ SEGMENTER_MODEL_FILE = "selfie_multiclass_256x256.tflite"
 DETECTION_MAX_SIDE_PX = 1600
 # Cutout mask values at or above this count as fully the person, so face pixels stay exactly original.
 MASK_SNAP_FROM = 230
+# Share of the solid hair area whose colour matches the nearby background rather than the hair, above which
+# (checked again after tidying) the user is told a plain wall would give a cleaner result. Leaves kept as hair above curls scored 0.28;
+# clean hair edges 0.00-0.10 and a cap against snow 0.18. Based on one real case; re-check on more photos.
+MAX_BACKGROUND_IN_HAIR = 0.23
+# Above this share the hair edge is tidied first (wall-coloured edge and flyaways trimmed above the ears).
+# A phone photo against a pink wall scored 0.27; every other test photo 0.08 or less and is left as it is.
+TIDY_HAIR_FROM = 0.15
 # Up to this tilt the photo is straightened; beyond it the user is asked to retake.
 MAX_TILT_DEGREES = 15.0
 MIN_STRAIGHTEN_DEGREES = 0.5
@@ -52,10 +59,14 @@ SIMILAR_FACE_SHARE = 0.6
 MAX_BLUR_SCORE = 0.72
 # MediaPipe blink score above which the eyes count as closed (open eyes scored 0.01-0.37 on test photos).
 MAX_BLINK_SCORE = 0.6
-# Darker eye area over cheek brightness below which an eye counts as hidden or covered. Bare eyes and clear
-# glasses scored 0.43-0.81, one eye covered by a camera 0.02, dark glasses about 0.2. Light tinted lenses
-# can still pass; the AI is asked to check.
-MIN_EYE_SHADE = 0.35
+# Darker eye area over cheek brightness. Covered eyes scored 0.02-0.26 (camera, sunglasses, tinted glasses,
+# drawn covers); bare eyes 0.315 and up, but dark eyes narrowed by a smile sit at 0.31-0.33, next to light
+# tinted sunglasses at 0.31. So below the first value is refused, and up to the second gets a glasses warning.
+MIN_EYE_SHADE = 0.28
+EYE_SHADE_WARNING_BELOW = 0.35
+# Longest side a photo is worked on at. A full 12 MP phone photo needed ~2.5 GB, over the 2 GB the tool runs
+# with; 3000 px needed ~1.4 GB and still gives far more detail than any 600-800 px ID photo uses.
+MAX_WORKING_SIDE = 3000
 # Share of the area below the chin that must be the person. Good photos scored 0.86-1.00; a white shirt on a
 # light wall scored 0.00 (the cutout lost the clothes) and a partly lost one 0.45.
 MIN_BODY_SHARE = 0.6
