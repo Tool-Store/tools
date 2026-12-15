@@ -13,9 +13,12 @@ _SPARE_HEIGHT_ABOVE_HEAD = 0.35
 # Mask values above this count as the person when measuring.
 _PERSON_LEVEL = 128
 _FILL_MARGIN_PX = 2
-# A sliver of rotation fill in a corner (a straightened 4-degree portrait touched 0.05% of the crop) is not
-# a cut-off shoulder; a real cut touches far more.
-_FILL_TOUCH_TOLERANCE = 0.001
+# The person counts as cut off by rotation fill only when the contact runs along more than this share of the
+# crop and the fill beside it is wider than this share: a sliver in a corner is not seen, a white wedge is.
+# Measured: wedges that showed as a straight white cut were 0.24-0.57 long and 0.07-0.26 wide; a straightened
+# portrait whose fill only grazed the shoulder was 0.007 wide.
+_FILL_CONTACT_MIN_LENGTH = 0.05
+_FILL_CONTACT_MIN_WIDTH = 0.02
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,15 @@ def cut_sides(alpha: np.ndarray, box: CropBox, photo_area: np.ndarray | None = N
 
 def _touches_fill(alpha: np.ndarray, photo_area: np.ndarray) -> bool:
     # Grow the fill a little so a person ending right at its border still counts as touching it.
-    near_fill = cv2.dilate((~photo_area).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=_FILL_MARGIN_PX) > 0
-    touching = int((near_fill & (alpha > _PERSON_LEVEL)).sum())
-    return touching > alpha.size * _FILL_TOUCH_TOLERANCE
+    fill = ~photo_area
+    near_fill = cv2.dilate(fill.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=_FILL_MARGIN_PX) > 0
+    touching = near_fill & (alpha > _PERSON_LEVEL)
+    rows, cols = touching.any(axis=1), touching.any(axis=0)
+    height, width = alpha.shape
+    length = max(rows.sum() / height, cols.sum() / width)
+    if length <= _FILL_CONTACT_MIN_LENGTH:
+        return False
+    # How far the fill reaches in on the rows (or columns) where the person meets it.
+    fill_width = max(fill[rows].sum() / rows.sum() / width if rows.any() else 0.0,
+                     fill[:, cols].sum() / cols.sum() / height if cols.any() else 0.0)
+    return fill_width > _FILL_CONTACT_MIN_WIDTH

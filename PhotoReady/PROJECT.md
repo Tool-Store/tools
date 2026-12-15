@@ -102,7 +102,7 @@ Every number comes from the official page linked in `presets.py` (checked 2026-1
 ## Constraints
 
 - Never log images, face data or file contents.
-- Download links expire after 1 hour; upload links are single use and expire after 15 minutes.
+- Download links are short AiToolStore links that work for 24 hours (until the file is deleted); upload links are single use and expire after 15 minutes.
 - Upload limits: images (JPEG, PNG, HEIC) and PDF only, 15 MB per file, 10 files per link.
 - Uploads go through the Tool Store upload page and backend (`/dev_api/v1/tool-upload-links`); chat apps
   cannot pass files to the tool directly.

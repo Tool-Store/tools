@@ -43,8 +43,8 @@ async def test_save_result_returns_link_and_cleans_up(store: FileStore, fake_sto
     assert saved == {
         "file_name": "results/me-600x600.jpg",
         "size_kb": 1.5,
-        "download_url": "http://storage.test/get/results/me-600x600.jpg",
-        "link_expires_minutes": 60,
+        "download_url": "https://api.test/v1/tool-download-links/code-results/me-600x600.jpg",
+        "link_expires_at": "2026-12-04T12:00:00Z",
         "deleted_in_hours": 24,
     }
     assert "results/stale.jpg" not in fake_storage.files

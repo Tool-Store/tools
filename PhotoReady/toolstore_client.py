@@ -104,8 +104,8 @@ class StorageClient:
         _raise_for_status(resp, "download the file")
         return resp.content
 
-    async def upload(self, name: str, data: bytes, content_type: str) -> str:
-        """Store a file and return a download link for it."""
+    async def upload(self, name: str, data: bytes, content_type: str) -> None:
+        """Store a file in the user's folder."""
         body = {
             "dev_slug": self._dev_slug,
             "tool_slug": self._tool_slug,
@@ -122,7 +122,22 @@ class StorageClient:
             timeout=FILE_TRANSFER_TIMEOUT_SECONDS,
         )
         _raise_for_status(put, "upload the file")
-        return (await self._file_info(name))["download_url"]
+
+    async def create_download_link(self, name: str) -> dict:
+        """Short Tool Store link to one file; unlike a signed storage URL it survives chat apps adding tags to it."""
+        body = {
+            "dev_slug": self._dev_slug,
+            "tool_slug": self._tool_slug,
+            "user_slug": self._identity.user_id,
+            "file_name": name,
+        }
+        resp = await self._http.post(
+            f"{self._dev_api}/tool-download-links", json=body, headers=self._auth(), timeout=HTTP_TIMEOUT_SECONDS
+        )
+        if resp.status_code == 404:
+            raise FileNotFoundError(f"There is no file named {name}. Use list_my_files to see your files.")
+        _raise_for_status(resp, "create a download link")
+        return resp.json()
 
     async def create_upload_link(self) -> dict:
         """One-time link for this user to upload files into their PhotoReady folder from any device."""

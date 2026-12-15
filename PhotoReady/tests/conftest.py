@@ -64,6 +64,14 @@ class FakeStorage:
         if request.method == "POST" and path.endswith("/tool-storage/generate-upload-url"):
             body = json.loads(request.content)
             return httpx.Response(200, json={"upload_url": f"http://{STORAGE_HOST}/put/{body['file_name']}"})
+        if request.method == "POST" and path == "/dev_api/v1/tool-download-links":
+            body = json.loads(request.content)
+            if body["file_name"] not in self.files:
+                return httpx.Response(404)
+            return httpx.Response(200, json={
+                "download_url": f"https://api.test/v1/tool-download-links/code-{body['file_name']}",
+                "expires_at": "2026-12-04T12:00:00Z",
+            })
         if request.method == "POST" and path == "/dev_api/v1/tool-upload-links":
             return httpx.Response(200, json={
                 "upload_url": "https://site.test/upload/link-token", "expires_at": "2026-12-03T12:15:00Z",

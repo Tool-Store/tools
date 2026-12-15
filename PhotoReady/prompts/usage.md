@@ -26,8 +26,8 @@ Choosing the action
 - PDFs: `compress_pdf` to fit a size limit; `photos_to_pdf` to join page photos in order.
 
 After a result
-- Give the user the download link from the result. Links work for 1 hour; files are deleted after
-  24 hours, or right away with `delete_my_files`.
+- Give the user the download link from the result exactly as it is. It works for 24 hours, until the file is
+  deleted, or until the user deletes it with `delete_my_files`.
 - Always pass on every item in `warnings` and the `check_before_use` text in plain words.
 - Never say the photo is guaranteed to be accepted; the issuing office decides.
 

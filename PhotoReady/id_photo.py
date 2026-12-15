@@ -14,6 +14,7 @@ from constants import (
     MAX_BACKGROUND_IN_HAIR,
     MAX_BLINK_SCORE,
     MAX_BLUR_SCORE,
+    MAX_KEPT_TILT_DEGREES,
     MAX_TARGET_KB,
     MAX_TILT_DEGREES,
     MAX_TURN_RATIO,
@@ -25,9 +26,16 @@ from constants import (
     PLAIN_BACKGROUND_MIN_BRIGHTNESS,
     PRINT_JPEG_QUALITY,
     PRINT_SHEET_PX,
+    TIDY_HAIR_CONTRAST_FROM,
     TIDY_HAIR_FROM,
 )
-from cutout import background_in_hair, person_mask, tidy_hair_edge, tidy_shoulders
+from cutout import (
+    background_in_hair,
+    hair_wall_contrast,
+    person_mask,
+    tidy_hair_edge,
+    tidy_shoulders,
+)
 from edge_colour import clean_edge_colours
 from face_detect import blur_score, find_face
 from face_frame import (
@@ -83,12 +91,30 @@ class PrintSheet:
     photo: IdPhoto
 
 
+class ShouldersCutError(ValueError):
+    """The person runs off the photo's edge, so the form's framing cannot fit them."""
+
+
 def make_id_photo(data: bytes, preset: PhotoPreset) -> IdPhoto:
-    image, face, angle, photo_area = _upright(_working_copy(open_image(data)))
+    photo = _working_copy(open_image(data))
+    image, face, angle, photo_area = _upright(photo)
+    try:
+        return _id_photo(image, face, angle, photo_area, preset)
+    except ShouldersCutError:
+        if photo_area is None or abs(angle) > MAX_KEPT_TILT_DEGREES:
+            raise
+        # A slight tilt looks better than the white cut straightening left beside the shoulder.
+        return _id_photo(photo, find_face(photo), 0.0, None, preset)
+
+
+def _id_photo(
+    image: Image.Image, face: FaceGeometry, angle: float, photo_area: np.ndarray | None, preset: PhotoPreset
+) -> IdPhoto:
     eye_warnings = _check_pose(image, face)
     alpha = person_mask(image, face)
-    # Wall or clutter the cutout took for the person would show as a coloured patch on the new background.
-    if background_in_hair(image, alpha, face) > TIDY_HAIR_FROM:
+    # Wall or clutter the cutout took for the person would show as a coloured patch or haze on the new background.
+    wall_in_hair = background_in_hair(image, alpha, face) > TIDY_HAIR_FROM
+    if wall_in_hair or hair_wall_contrast(image, alpha, face) >= TIDY_HAIR_CONTRAST_FROM:
         alpha = tidy_shoulders(tidy_hair_edge(image, alpha, face), face)
     top_of_head = head_top(alpha, face)
     box = _fitting_box(face, top_of_head, preset, alpha, photo_area)
@@ -241,7 +267,7 @@ def _working_copy(image: Image.Image) -> Image.Image:
 def _check_pose(image: Image.Image, face: FaceGeometry) -> tuple[str, ...]:
     """Refuse photos an office would reject; returns warnings for borderline eyes."""
     if turn_ratio(face) > MAX_TURN_RATIO:
-        raise ValueError("Your head is turned. Look straight at the camera with your whole face visible, then retake.")
+        raise ValueError("Your head is turned to one side. Turn your face straight towards the camera (not just your eyes), then retake.")
     warnings = check_eyes(face)
     if face.blink > MAX_BLINK_SCORE:
         raise ValueError("Your eyes look closed. Keep both eyes open and look at the camera, then retake.")
@@ -263,7 +289,7 @@ def _fitting_box(
             return box
         head_share += _HEAD_SHARE_STEP
     # Filling the missing strip was tried and looked edited (straight cuts or streaks), so ask for a retake.
-    raise ValueError(
+    raise ShouldersCutError(
         f"Your shoulders run off the edge of the photo, and {preset.label} needs space around them. Hold the "
         "phone further away, or ask someone to take the photo, so your head and the top of your shoulders fit "
         "with space on all sides, then retake."

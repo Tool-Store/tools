@@ -266,6 +266,20 @@ Stage 1 runs locally; nothing is published until A-C are done.
         (notched an ear), a guided filter (blurred, left the pink). The pink-wall photo now comes out
         clean in US and India formats at 1.32 GB and 6-9 s; every other test photo scores 0.08 or
         less and is unchanged; quality set gives the same accept or refuse on all 90 runs
+      - 1.0.4: results hand out the short download link (see "Short download links" below)
+      - 1.0.4 on dev: a selfie on a light grey wall kept a grey haze around dark hair (hair check
+        0.054, so the tidy never ran) and a white wedge beside the shoulder from straightening 3.4
+        degrees. The fill check measured area, so a long thin cut passed (0.0003 of the crop)
+      - 1.0.5: the tidy also runs when the hair stands out from the wall (`cutout.hair_wall_contrast`
+        >= `TIDY_HAIR_CONTRAST_FROM`, 200): dark hair on light walls measured 230-400 and came out
+        without haze or notches; fair hair close to the wall (10-66) is left alone. The person counts
+        as cut by straightening fill when the contact runs along more than 5% of the crop and the fill
+        beside it is wider than 2%. Then, up to `MAX_KEPT_TILT_DEGREES` (5), the photo is framed
+        unrotated instead of refused. All photos in all 6 formats against 1.0.4: 26 of 468 runs
+        changed. The 3 dev uploads are now unrotated with no wedge; 3 stock selfies (tilts 2.1, 9.6
+        and 11 degrees) whose 1.0.4 results showed a white cut are refused with the step-back
+        message; one dev photo that only just passed India (817 px for 810) is now 802 px, as the
+        trimmed loose hair lowers the measured top of the head
       - A local Docker build was not possible on this network, so each release is checked on dev
 - Check: real photo -> US visa file (600x600, <= 240 KB, white, no halo) through Tool Store
 
@@ -308,9 +322,10 @@ Stage 1 runs locally; nothing is published until A-C are done.
 - Plan-before-code for each part (backend and MCP API changes) is shared for approval before work starts.
 
 ### Short download links
-- ChatGPT adds `utm_source=chatgpt.com` to links it shows, which breaks a signed storage link. Plan: hand
-  the AI a short link on the website (like the upload link) that makes a fresh signed link and redirects.
-  Needs a small backend route; plan-before-code first
+- [x] ChatGPT adds `utm_source=chatgpt.com` to links it shows, which broke the signed storage link. Results
+  now hand the AI a short Dev API link (`POST /tool-download-links`) that signs a fresh storage URL when
+  opened and ignores extra tags; it works for 24 hours, the same as the file (1.0.4)
+- [x] Head-turn refusal now says to turn the face, not just the eyes, towards the camera (1.0.4)
 
 ### Other
 - Aadhaar masking, name and date printed on exam photos

@@ -140,10 +140,35 @@ def fade_far_soft_edges(alpha: np.ndarray, face_width: float, start_share: float
 def background_in_hair(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) -> float:
     """Share of the solid hair area (above the eyes, outside the face) whose colour is clearly the nearby
     background's rather than the hair's: leaves or wall every model took for hair."""
+    area = _hair_area(image, alpha, face)
+    if area is None:
+        return 0.0
+    pixels, mask, hair, face_px = area
+    # The median ignores a patch smaller than the real hair.
+    to_hair = np.linalg.norm(pixels - np.median(pixels[hair], axis=0), axis=2)
+    to_background = np.linalg.norm(pixels - _nearby_colour(pixels, mask == 0, face_px * _NEARBY_SHARE), axis=2)
+    return float((hair & (to_background < _CLEARLY_CLOSER * to_hair)).sum() / hair.sum())
+
+
+def hair_wall_contrast(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) -> float:
+    """Colour distance between the hair and the wall around it. When it is large (dark hair on a light wall)
+    edge pixels can be told apart by colour alone; fair hair close to the wall's colour cannot."""
+    area = _hair_area(image, alpha, face)
+    if area is None:
+        return 0.0
+    pixels, mask, hair, _ = area
+    return float(np.linalg.norm(np.median(pixels[hair], axis=0) - np.median(pixels[mask == 0], axis=0)))
+
+
+def _hair_area(
+    image: Image.Image, alpha: np.ndarray, face: FaceGeometry
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
+    """Pixels, mask and solid-hair pixels above the eyes and outside the face, at a small fixed face size;
+    None when there is too little hair or no background to compare with."""
     left = int(max(0, face.center_x - face.width * _HAIR_AREA_HALF_WIDTH))
     right = int(min(image.width, face.center_x + face.width * _HAIR_AREA_HALF_WIDTH))
     top, bottom = int(max(0, face.eye_y - face.width * _HAIR_AREA_HEIGHT)), int(face.eye_y)
-    # A share is all that is needed, so work at a small fixed face size: full resolution took 35 s of CPU.
+    # Shares and medians are all that is needed, so work small: full resolution took 35 s of CPU.
     scale = min(1.0, _HAIR_CHECK_FACE_PX / face.width)
     size = (max(1, round((right - left) * scale)), max(1, round((bottom - top) * scale)))
     pixels = np.asarray(image.crop((left, top, right, bottom)).resize(size, Image.Resampling.BOX), dtype=np.float32)
@@ -152,15 +177,13 @@ def background_in_hair(image: Image.Image, alpha: np.ndarray, face: FaceGeometry
     face_px = face.width * scale
     hair = (mask == 255) & ~_face_oval(rows, cols, ((face.center_x - left) * scale, (face.eye_y - top) * scale), face_px)
     if hair.sum() < _MIN_HAIR_PX or not (mask == 0).any():
-        return 0.0
-    # The median ignores a patch smaller than the real hair.
-    to_hair = np.linalg.norm(pixels - np.median(pixels[hair], axis=0), axis=2)
-    to_background = np.linalg.norm(pixels - _nearby_colour(pixels, mask == 0, face_px * _NEARBY_SHARE), axis=2)
-    return float((hair & (to_background < _CLEARLY_CLOSER * to_hair)).sum() / hair.sum())
+        return None
+    return pixels, mask, hair, face_px
 
 
 def tidy_hair_edge(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) -> np.ndarray:
-    """Clean a hair edge where the wall shows through; only for photos `background_in_hair` flags.
+    """Clean a hair edge where the wall shows through; for photos `background_in_hair` flags, or where the hair
+    stands out from the wall so the colour test is safe (`hair_wall_contrast`).
 
     Above the ears and outside the face oval: edge pixels coloured like the wall, flyaway strands and a thin
     solid band of wall are dropped and the new edge softened. Down to the chin: see-through fringe beyond a

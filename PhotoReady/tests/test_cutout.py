@@ -11,6 +11,7 @@ from cutout import (
     background_in_hair,
     cross_check,
     fade_far_soft_edges,
+    hair_wall_contrast,
     keep_face_region,
     person_mask,
     tidy_hair_edge,
@@ -96,6 +97,18 @@ def test_background_in_hair_is_high_only_when_leaves_are_kept_as_hair() -> None:
 
     assert clean < 0.05
     assert leafy > MAX_BACKGROUND_IN_HAIR
+
+
+def test_hair_wall_contrast_is_high_for_dark_hair_on_a_light_wall() -> None:
+    image, alpha, face, _, _ = _head_on_pink_wall()
+    pixels = np.asarray(image).copy()
+    pixels[np.asarray(image).sum(axis=2) < 200] = (215, 180, 150)  # the same head with fair hair
+
+    dark = hair_wall_contrast(image, alpha, face)
+    fair = hair_wall_contrast(Image.fromarray(pixels), alpha, face)
+
+    assert dark > 250
+    assert fair < 80
 
 
 def _person_confidence() -> np.ndarray:

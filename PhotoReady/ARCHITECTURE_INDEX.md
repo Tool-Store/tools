@@ -10,14 +10,14 @@ renamed.
 ├─ server.py             # MCP functions only: validate input, call the owning file, return
 ├─ constants.py          # Env names, limits, storage layout, photo check thresholds, model file lookup
 ├─ presets.py            # Official form rules per preset (pixels, KB, head and eye ranges, print size, source URL)
-├─ toolstore_client.py   # Current user identity + Tool Store calls: storage (upload/download, list, delete), upload links
+├─ toolstore_client.py   # Current user identity + Tool Store calls: storage (upload/download, list, delete), upload and download links
 ├─ file_store.py         # User files: safe names, read, save result + link, list, delete, 24 h cleanup
 ├─ conversions.py        # Every file action: read file -> convert in a worker thread -> save result -> report
 ├─ image_fit.py          # Safe decode (HEIC, rotation, sRGB, no metadata) + exact pixels + JPEG quality search for a KB range
 ├─ pdf_files.py          # Merge photos into a PDF; shrink a PDF (lossless first, then image re-encoding)
 ├─ face_detect.py        # MediaPipe face points (window search for small faces), one-person rule, blink, eye shade, blur
-├─ face_frame.py         # Tilt, head turn, top of head, crop box for a preset, "person cut off at photo edge" (pure)
-├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, tidies hair and shoulder outlines when wall shows in the hair
+├─ face_frame.py         # Tilt, head turn, top of head, crop box for a preset, "person cut off at photo edge or by straightening fill" (pure)
+├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, tidies hair and shoulder outlines when wall shows in the hair or the hair stands out from the wall
 ├─ edge_colour.py        # takes the old background's colour out of see-through hair edges before they go on white
 ├─ id_photo.py           # ID photo pipeline (straighten -> checks -> mask -> frame -> fit) and 4x6 print sheets
 ├─ signature.py          # Find ink, crop, paper to white (or real paper if under minimum KB), size; UPSC line count
@@ -46,7 +46,7 @@ renamed.
    (tilt, turn, crop box from `presets.py`) -> `cutout.py` (mask) -> frame (`edge_colour.py` on
    hair edges when the background is replaced) -> `image_fit.py`
    (exact pixels and KB).
-4. `file_store.py` saves the result and returns a 1-hour download link; files older than 24 hours
+4. `file_store.py` saves the result and returns a short 24-hour download link; files older than 24 hours
    are deleted whenever files are listed or a result is saved.
 
 Getting files in: `get_upload_link` -> `toolstore_client.create_upload_link` -> backend

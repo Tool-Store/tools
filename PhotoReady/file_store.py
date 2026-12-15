@@ -7,7 +7,6 @@ from pathlib import PurePosixPath
 
 from constants import (
     FILE_LIFETIME_HOURS,
-    LINK_LIFETIME_MINUTES,
     RESULTS_PREFIX,
     UPLOAD_LINK_NEXT_STEP,
     UPLOADS_PREFIX,
@@ -36,12 +35,14 @@ class FileStore:
 
     async def save_result(self, file_name: str, data: bytes, content_type: str) -> dict:
         await self._remove_expired()
-        link = await self._storage.upload(_checked_name(file_name), data, content_type)
+        name = _checked_name(file_name)
+        await self._storage.upload(name, data, content_type)
+        link = await self._storage.create_download_link(name)
         return {
             "file_name": file_name,
             "size_kb": _kb(len(data)),
-            "download_url": link,
-            "link_expires_minutes": LINK_LIFETIME_MINUTES,
+            "download_url": link["download_url"],
+            "link_expires_at": link["expires_at"],
             "deleted_in_hours": FILE_LIFETIME_HOURS,
         }
 

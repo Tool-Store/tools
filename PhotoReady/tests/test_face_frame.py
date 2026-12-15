@@ -108,6 +108,17 @@ def test_cut_sides_ignores_tiny_corner_touching_fill() -> None:
     assert cut_sides(alpha, CropBox(250, 300, 750, 900), photo_area) == []
 
 
+def test_cut_sides_flags_long_cut_beside_shoulder_in_a_big_crop() -> None:
+    # A phone photo straightened a few degrees: the shoulder ends along a wedge of fill for a long stretch.
+    # Little of the crop's area touches it, but the straight white cut is plain to see.
+    alpha = np.zeros((2000, 2000), dtype=np.uint8)
+    alpha[1000:2000, 300:1700] = 255
+    photo_area = np.ones((2000, 2000), dtype=bool)
+    photo_area[1500:, :300] = False
+
+    assert cut_sides(alpha, CropBox(100, 100, 1900, 1900), photo_area) == ["photo edge"]
+
+
 def test_cut_sides_allows_empty_background_outside_photo() -> None:
     alpha = np.zeros((1000, 1000), dtype=np.uint8)
     alpha[100:700, 400:600] = 255  # person fully inside, nothing at the edges

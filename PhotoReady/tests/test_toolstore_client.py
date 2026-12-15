@@ -64,11 +64,31 @@ async def test_download_missing_file(storage: StorageClient) -> None:
         await storage.download("uploads/none.jpg")
 
 
-async def test_upload_returns_download_link(storage: StorageClient, fake_storage: FakeStorage) -> None:
-    link = await storage.upload("results/me.jpg", b"jpeg", "image/jpeg")
+async def test_upload_stores_the_file(storage: StorageClient, fake_storage: FakeStorage) -> None:
+    await storage.upload("results/me.jpg", b"jpeg", "image/jpeg")
 
     assert fake_storage.files["results/me.jpg"].content_type == "image/jpeg"
-    assert link == f"http://{STORAGE_HOST}/get/results/me.jpg"
+
+
+async def test_download_link_is_a_short_tool_store_link(storage: StorageClient, fake_storage: FakeStorage) -> None:
+    fake_storage.add("results/me.jpg", b"jpeg")
+
+    link = await storage.create_download_link("results/me.jpg")
+
+    request = fake_storage.requests[-1]
+    assert json.loads(request.content) == {
+        "dev_slug": "dev", "tool_slug": "photoready", "user_slug": "user-1", "file_name": "results/me.jpg",
+    }
+    assert request.headers["authorization"] == "Bearer jwt-1"
+    assert link == {
+        "download_url": "https://api.test/v1/tool-download-links/code-results/me.jpg",
+        "expires_at": "2026-12-04T12:00:00Z",
+    }
+
+
+async def test_download_link_for_missing_file(storage: StorageClient) -> None:
+    with pytest.raises(FileNotFoundError, match="list_my_files"):
+        await storage.create_download_link("results/none.jpg")
 
 
 async def test_signed_storage_urls_never_get_the_jwt(storage: StorageClient, fake_storage: FakeStorage) -> None:

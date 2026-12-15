@@ -135,6 +135,32 @@ def test_tilted_photo_is_straightened(frontal: Image.Image) -> None:
     assert result.straightened_degrees == pytest.approx(8 + tilt_degrees(find_face(frontal)), abs=1.5)
 
 
+def _fill_cuts_shoulder(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pretend straightening always leaves a white wedge against the shoulder, as on a tight phone selfie.
+    real = id_photo.cut_sides
+    monkeypatch.setattr(id_photo, "cut_sides", lambda alpha, box, area=None: ["photo edge"] if area is not None
+                        else real(alpha, box))
+
+
+def test_small_tilt_is_kept_when_straightening_would_cut_the_shoulder(
+    frontal: Image.Image, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill_cuts_shoulder(monkeypatch)
+    tilted = frontal.rotate(-3, resample=Image.Resampling.BICUBIC, fillcolor=GREY_WALL)
+
+    result = make_id_photo(to_bytes(tilted, quality=95), SMALL_VISA)
+
+    assert result.straightened_degrees == 0
+
+
+def test_larger_tilt_still_needs_straightening(frontal: Image.Image, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fill_cuts_shoulder(monkeypatch)
+    tilted = frontal.rotate(-12, resample=Image.Resampling.BICUBIC, fillcolor=GREY_WALL)
+
+    with pytest.raises(ValueError, match="shoulders run off the edge"):
+        make_id_photo(to_bytes(tilted, quality=95), SMALL_VISA)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -191,7 +217,7 @@ def test_rotated_point_matches_pil_rotation(angle: float) -> None:
 def test_refuses_turned_head() -> None:
     angled_pose = (FIXTURES / "one_person_small_face.jpg").read_bytes()
 
-    with pytest.raises(ValueError, match="straight at the camera"):
+    with pytest.raises(ValueError, match="not just your eyes"):
         make_id_photo(angled_pose, SMALL_VISA)
 
 
@@ -300,12 +326,16 @@ def test_covered_eyes_are_still_refused() -> None:
         check_eyes(_face_with_eye_shade(0.2))
 
 
-@pytest.mark.parametrize(("score", "tidied"), [(0.0, False), (0.5, True)])
-def test_hair_edge_is_tidied_only_when_wall_shows_in_the_hair(
-    frontal_bytes: bytes, monkeypatch, score: float, tidied: bool
+@pytest.mark.parametrize(
+    ("score", "contrast", "tidied"),
+    [(0.0, 50.0, False), (0.5, 50.0, True), (0.0, 260.0, True)],
+)
+def test_hair_edge_is_tidied_when_wall_shows_in_the_hair_or_hair_stands_out_from_it(
+    frontal_bytes: bytes, monkeypatch, score: float, contrast: float, tidied: bool
 ) -> None:
     calls = []
     monkeypatch.setattr(id_photo, "background_in_hair", lambda image, alpha, face: score)
+    monkeypatch.setattr(id_photo, "hair_wall_contrast", lambda image, alpha, face: contrast)
     monkeypatch.setattr(id_photo, "tidy_hair_edge", lambda image, alpha, face: calls.append(1) or alpha)
     monkeypatch.setattr(id_photo, "tidy_shoulders", lambda alpha, face: calls.append(2) or alpha)
 
