@@ -40,12 +40,6 @@ MASK_SNAP_FROM = 230
 # (checked again after tidying) the user is told a plain wall would give a cleaner result. Leaves kept as hair above curls scored 0.28;
 # clean hair edges 0.00-0.10 and a cap against snow 0.18. Based on one real case; re-check on more photos.
 MAX_BACKGROUND_IN_HAIR = 0.23
-# Above this share the hair edge is tidied first (wall-coloured edge and flyaways trimmed above the ears).
-# A phone photo against a pink wall scored 0.27; every other test photo 0.08 or less and is left as it is.
-TIDY_HAIR_FROM = 0.15
-# The tidy also runs when the hair stands out from the wall: dark hair on a light wall measured 230-400 and was
-# cleaned of grey haze without notches; fair hair close to the wall (10-66) is where colour alone notched it.
-TIDY_HAIR_CONTRAST_FROM = 200.0
 # Up to this tilt the photo is straightened; beyond it the user is asked to retake.
 MAX_TILT_DEGREES = 15.0
 MIN_STRAIGHTEN_DEGREES = 0.5

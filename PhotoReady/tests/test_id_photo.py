@@ -326,19 +326,11 @@ def test_covered_eyes_are_still_refused() -> None:
         check_eyes(_face_with_eye_shade(0.2))
 
 
-@pytest.mark.parametrize(
-    ("score", "contrast", "tidied"),
-    [(0.0, 50.0, False), (0.5, 50.0, True), (0.0, 260.0, True)],
-)
-def test_hair_edge_is_tidied_when_wall_shows_in_the_hair_or_hair_stands_out_from_it(
-    frontal_bytes: bytes, monkeypatch, score: float, contrast: float, tidied: bool
-) -> None:
+def test_hair_edge_is_matted_and_shoulders_tidied_on_every_photo(frontal_bytes: bytes, monkeypatch) -> None:
     calls = []
-    monkeypatch.setattr(id_photo, "background_in_hair", lambda image, alpha, face: score)
-    monkeypatch.setattr(id_photo, "hair_wall_contrast", lambda image, alpha, face: contrast)
-    monkeypatch.setattr(id_photo, "tidy_hair_edge", lambda image, alpha, face: calls.append(1) or alpha)
-    monkeypatch.setattr(id_photo, "tidy_shoulders", lambda alpha, face: calls.append(2) or alpha)
+    monkeypatch.setattr(id_photo, "matte_hair", lambda image, alpha, face: calls.append("hair") or alpha)
+    monkeypatch.setattr(id_photo, "tidy_shoulders", lambda alpha, face: calls.append("shoulders") or alpha)
 
     make_id_photo(frontal_bytes, SMALL_VISA)
 
-    assert calls == ([1, 2] if tidied else [])
+    assert calls == ["hair", "shoulders"]

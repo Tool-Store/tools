@@ -93,6 +93,7 @@ Every number comes from the official page linked in `presets.py` (checked 2026-1
   - MediaPipe Face Landmarker (`face_landmarker.task`): face points, blink scores
   - MediaPipe multi-class selfie segmenter (`selfie_multiclass_256x256.tflite`): cross-check of what
     is the person (fills in light clothes, clears people behind and objects away from the person)
+- pymatting (MIT): closed-form alpha matting of the hair edge, no model, works from the photo's colours
 - OpenCV (masks, blur score), Pillow + pillow-heif (resize, compress, iPhone photos),
   img2pdf + pikepdf (PDFs)
 - Model files live in `models/` (not committed) and are baked into the image at build time;

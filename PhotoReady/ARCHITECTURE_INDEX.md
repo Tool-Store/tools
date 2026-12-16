@@ -17,7 +17,8 @@ renamed.
 ├─ pdf_files.py          # Merge photos into a PDF; shrink a PDF (lossless first, then image re-encoding)
 ├─ face_detect.py        # MediaPipe face points (window search for small faces), one-person rule, blink, eye shade, blur
 ├─ face_frame.py         # Tilt, head turn, top of head, crop box for a preset, "person cut off at photo edge or by straightening fill" (pure)
-├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, tidies hair and shoulder outlines when wall shows in the hair or the hair stands out from the wall
+├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, trims wall from the hair core, tidies the shoulder outline
+├─ hair_matte.py         # alpha matting (pymatting) of the head outline: soft strands kept, wall between them removed, face kept solid
 ├─ edge_colour.py        # takes the old background's colour out of see-through hair edges before they go on white
 ├─ id_photo.py           # ID photo pipeline (straighten -> checks -> mask -> frame -> fit) and 4x6 print sheets
 ├─ signature.py          # Find ink, crop, paper to white (or real paper if under minimum KB), size; UPSC line count
@@ -43,8 +44,8 @@ renamed.
 2. `conversions.py` reads the file through `file_store.py` and runs the work in a worker thread, one job at a
    time so two big photos never share the tool's memory.
 3. ID photo: `id_photo.py` -> `face_detect.py` (find face, straighten, blur) -> `face_frame.py`
-   (tilt, turn, crop box from `presets.py`) -> `cutout.py` (mask) -> frame (`edge_colour.py` on
-   hair edges when the background is replaced) -> `image_fit.py`
+   (tilt, turn, crop box from `presets.py`) -> `cutout.py` (mask) -> `hair_matte.py` (head outline)
+   -> frame (`edge_colour.py` on hair edges when the background is replaced) -> `image_fit.py`
    (exact pixels and KB).
 4. `file_store.py` saves the result and returns a short 24-hour download link; files older than 24 hours
    are deleted whenever files are listed or a result is saved.

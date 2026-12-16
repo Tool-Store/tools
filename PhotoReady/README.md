@@ -6,7 +6,7 @@ Overview
 - Only crops, straightens, resizes, compresses and replaces a busy background with white; the person is
   never redrawn. Photos that would be rejected are refused with a reason to retake.
 - Runs fully inside the container with open-source models (ISNet, MediaPipe Face Landmarker and selfie
-  segmenter, all Apache 2.0). No outside image service is called.
+  segmenter, all Apache 2.0) plus pymatting (MIT) for soft hair edges. No outside image service is called.
 
 Files
 - `tool-data.yaml`: Tool Store listing, functions and the memory and CPU the tool needs.

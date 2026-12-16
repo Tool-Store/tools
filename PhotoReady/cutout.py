@@ -49,6 +49,9 @@ _EARS_BELOW_EYES_SHARE = 0.05
 _ZONE_SOFT_SHARE = 0.03
 # Below the chin the solid outline is smoothed over this share of face width after thin strips are removed.
 _OUTLINE_SMOOTH_SHARE = 0.004
+# The shoulder tidy eases in over this share of face width below the chin: starting it sharply cut long hair
+# falling past the chin into a step.
+_SHOULDER_EASE_SHARE = 0.15
 # The segmenter works at 256 x 256, so it runs on a square around the face, this many face widths wide.
 _SEGMENT_WINDOW_FACES = 6
 # Segmenter confidence that a pixel is the person: above "sure" the mask is filled in (light clothes the
@@ -150,16 +153,6 @@ def background_in_hair(image: Image.Image, alpha: np.ndarray, face: FaceGeometry
     return float((hair & (to_background < _CLEARLY_CLOSER * to_hair)).sum() / hair.sum())
 
 
-def hair_wall_contrast(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) -> float:
-    """Colour distance between the hair and the wall around it. When it is large (dark hair on a light wall)
-    edge pixels can be told apart by colour alone; fair hair close to the wall's colour cannot."""
-    area = _hair_area(image, alpha, face)
-    if area is None:
-        return 0.0
-    pixels, mask, hair, _ = area
-    return float(np.linalg.norm(np.median(pixels[hair], axis=0) - np.median(pixels[mask == 0], axis=0)))
-
-
 def _hair_area(
     image: Image.Image, alpha: np.ndarray, face: FaceGeometry
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float] | None:
@@ -175,15 +168,14 @@ def _hair_area(
     mask = np.asarray(Image.fromarray(alpha[top:bottom, left:right]).resize(size, Image.Resampling.NEAREST))
     rows, cols = np.mgrid[0 : size[1], 0 : size[0]]
     face_px = face.width * scale
-    hair = (mask == 255) & ~_face_oval(rows, cols, ((face.center_x - left) * scale, (face.eye_y - top) * scale), face_px)
+    hair = (mask == 255) & ~face_oval(rows, cols, ((face.center_x - left) * scale, (face.eye_y - top) * scale), face_px)
     if hair.sum() < _MIN_HAIR_PX or not (mask == 0).any():
         return None
     return pixels, mask, hair, face_px
 
 
 def tidy_hair_edge(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) -> np.ndarray:
-    """Clean a hair edge where the wall shows through; for photos `background_in_hair` flags, or where the hair
-    stands out from the wall so the colour test is safe (`hair_wall_contrast`).
+    """Hair edge without the wall the cutout took for hair; `hair_matte` uses it to pick what is surely hair.
 
     Above the ears and outside the face oval: edge pixels coloured like the wall, flyaway strands and a thin
     solid band of wall are dropped and the new edge softened. Down to the chin: see-through fringe beyond a
@@ -197,7 +189,7 @@ def tidy_hair_edge(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) ->
     if crop.size == 0 or not (crop == 0).any():
         return alpha
     rows, cols = np.mgrid[0:bottom, 0:right - left].astype(np.float32)
-    oval = _face_oval(rows, cols, (face.center_x - left, face.eye_y), width)
+    oval = face_oval(rows, cols, (face.center_x - left, face.eye_y), width)
     zone = cv2.GaussianBlur((~oval).astype(np.float32), (0, 0), width * _ZONE_SOFT_SHARE) * ~oval
     ear_line = face.eye_y + width * _EARS_BELOW_EYES_SHARE
     above_ears = zone * np.clip((ear_line - rows) / (width * _EARS_BELOW_EYES_SHARE) + 1, 0, 1)
@@ -211,8 +203,8 @@ def tidy_hair_edge(image: Image.Image, alpha: np.ndarray, face: FaceGeometry) ->
 
 def tidy_shoulders(alpha: np.ndarray, face: FaceGeometry) -> np.ndarray:
     """Below the chin: drop thin solid strips (a cable or strap behind the shoulder), see-through clutter
-    beyond a hair's width, and small bumps on the outline. Clothes are wide and solid, so they stay; mask is
-    only ever removed, never added."""
+    beyond a hair's width, and small bumps on the outline, eased in just below the chin. Clothes are wide and
+    solid, so they stay; mask is only ever removed, never added."""
     top = int(max(0, face.chin_y))
     below = alpha[top:]
     if below.size == 0:
@@ -221,8 +213,11 @@ def tidy_shoulders(alpha: np.ndarray, face: FaceGeometry) -> np.ndarray:
     kept = cv2.morphologyEx(solid.astype(np.uint8), cv2.MORPH_OPEN, _disc(face.width * _STRAND_SHARE))
     smooth = cv2.GaussianBlur(kept.astype(np.float32), (0, 0), max(0.8, face.width * _OUTLINE_SMOOTH_SHARE)) > 0.5
     cleaned = np.where(solid & ~(smooth & (kept > 0)), 0, below).astype(np.uint8)
+    tidied = fade_far_soft_edges(cleaned, face.width, _TIDY_FADE_START_SHARE)
+    rows = np.arange(top, alpha.shape[0], dtype=np.float32)[:, None]
+    ease = np.clip((rows - face.chin_y) / (face.width * _SHOULDER_EASE_SHARE), 0, 1)
     out = alpha.copy()
-    out[top:] = fade_far_soft_edges(cleaned, face.width, _TIDY_FADE_START_SHARE)
+    out[top:] = np.rint(ease * tidied + (1 - ease) * below).astype(np.uint8)
     return out
 
 
@@ -250,7 +245,7 @@ def _nearby_colour_coarse(pixels: np.ndarray, where: np.ndarray, reach: float, f
     return cv2.resize(small, (pixels.shape[1], pixels.shape[0]), interpolation=cv2.INTER_LINEAR)
 
 
-def _face_oval(rows: np.ndarray, cols: np.ndarray, eyes: tuple[float, float], face_width: float) -> np.ndarray:
+def face_oval(rows: np.ndarray, cols: np.ndarray, eyes: tuple[float, float], face_width: float) -> np.ndarray:
     """Pixels inside the oval around the face skin, centred between the eyes."""
     return (((cols - eyes[0]) / (face_width * _FACE_OVAL_HALF_WIDTH)) ** 2
             + ((rows - eyes[1]) / (face_width * _FACE_OVAL_HALF_HEIGHT)) ** 2) < 1

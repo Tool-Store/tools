@@ -9,7 +9,7 @@ long_description: |
   is never redrawn, smoothed or retouched, unlike AI image editors. Blurry, tilted, group or too-small
   photos are refused with a clear reason to retake. Everything runs inside the tool with open-source
   models; no outside image service is called. Files are deleted after 24 hours.
-version: "1.0.5"
+version: "1.0.6"
 content_rating: "everyone"
 
 categories:

@@ -280,6 +280,21 @@ Stage 1 runs locally; nothing is published until A-C are done.
         and 11 degrees) whose 1.0.4 results showed a white cut are refused with the step-back
         message; one dev photo that only just passed India (817 px for 810) is now 802 px, as the
         trimmed loose hair lowers the measured top of the head
+      - 1.0.5 on dev: long, tied-up and short dark hair on light walls came out looking cut out: loose
+        strands chopped into floating dashes, white specks inside shiny hair, jagged bun and side hair, a
+        hard sticker-like outline, and a small step where long hair passed the chin. All three ran the
+        contrast tidy; a keep-or-drop decision per pixel always looks scissor-cut. Without the tidy the
+        grey haze came back, so neither was acceptable
+      - 1.0.6: the head outline is worked out by alpha matting (`hair_matte.matte_hair`, pymatting's
+        closed-form matting, MIT, the method rembg uses for hair). The tidy now only picks the sure-hair
+        core; a band of 3% of face width around it is decided from the photo's own colours, on a copy of
+        at most 900 px, so strands stay soft and the wall between them goes. It runs on every photo, down
+        to the chin; clothes keep the cutout's outline (matting there blurred a shirt into the wall).
+        Solid face pixels never change. The shoulder tidy eases in over 15% of face width below the
+        chin, which removed the step. The contrast gate and `TIDY_HAIR_FROM` are gone. The 5 dev photos:
+        natural strands, no pink patch, no grey haze, no dashes or step; 5-12 s, 1.6 GB peak. Known
+        leftover: a faint cable shape beside one neck, inside the eased band. pymatting compiles with
+        numba on first import (27 s cold), so the image warms its cache at build time
       - A local Docker build was not possible on this network, so each release is checked on dev
 - Check: real photo -> US visa file (600x600, <= 240 KB, white, no halo) through Tool Store
 

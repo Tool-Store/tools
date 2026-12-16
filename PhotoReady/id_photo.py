@@ -26,16 +26,8 @@ from constants import (
     PLAIN_BACKGROUND_MIN_BRIGHTNESS,
     PRINT_JPEG_QUALITY,
     PRINT_SHEET_PX,
-    TIDY_HAIR_CONTRAST_FROM,
-    TIDY_HAIR_FROM,
 )
-from cutout import (
-    background_in_hair,
-    hair_wall_contrast,
-    person_mask,
-    tidy_hair_edge,
-    tidy_shoulders,
-)
+from cutout import background_in_hair, person_mask, tidy_shoulders
 from edge_colour import clean_edge_colours
 from face_detect import blur_score, find_face
 from face_frame import (
@@ -48,6 +40,7 @@ from face_frame import (
     tilt_degrees,
     turn_ratio,
 )
+from hair_matte import matte_hair
 from image_fit import WHITE, encode_jpeg, encode_jpeg_in_range, open_image
 from presets import PRINT_DPI, PhotoPreset
 
@@ -111,11 +104,8 @@ def _id_photo(
     image: Image.Image, face: FaceGeometry, angle: float, photo_area: np.ndarray | None, preset: PhotoPreset
 ) -> IdPhoto:
     eye_warnings = _check_pose(image, face)
-    alpha = person_mask(image, face)
     # Wall or clutter the cutout took for the person would show as a coloured patch or haze on the new background.
-    wall_in_hair = background_in_hair(image, alpha, face) > TIDY_HAIR_FROM
-    if wall_in_hair or hair_wall_contrast(image, alpha, face) >= TIDY_HAIR_CONTRAST_FROM:
-        alpha = tidy_shoulders(tidy_hair_edge(image, alpha, face), face)
+    alpha = tidy_shoulders(matte_hair(image, person_mask(image, face), face), face)
     top_of_head = head_top(alpha, face)
     box = _fitting_box(face, top_of_head, preset, alpha, photo_area)
     _check_size(box, preset)

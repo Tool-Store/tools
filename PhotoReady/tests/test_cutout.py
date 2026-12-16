@@ -11,7 +11,6 @@ from cutout import (
     background_in_hair,
     cross_check,
     fade_far_soft_edges,
-    hair_wall_contrast,
     keep_face_region,
     person_mask,
     tidy_hair_edge,
@@ -97,18 +96,6 @@ def test_background_in_hair_is_high_only_when_leaves_are_kept_as_hair() -> None:
 
     assert clean < 0.05
     assert leafy > MAX_BACKGROUND_IN_HAIR
-
-
-def test_hair_wall_contrast_is_high_for_dark_hair_on_a_light_wall() -> None:
-    image, alpha, face, _, _ = _head_on_pink_wall()
-    pixels = np.asarray(image).copy()
-    pixels[np.asarray(image).sum(axis=2) < 200] = (215, 180, 150)  # the same head with fair hair
-
-    dark = hair_wall_contrast(image, alpha, face)
-    fair = hair_wall_contrast(Image.fromarray(pixels), alpha, face)
-
-    assert dark > 250
-    assert fair < 80
 
 
 def _person_confidence() -> np.ndarray:
@@ -240,7 +227,21 @@ def test_tidy_shoulders_drops_a_cable_and_see_through_clutter_but_keeps_the_shou
 
     tidied = tidy_shoulders(alpha, face)
 
-    assert tidied[200:245, 300:306].max() < 40
-    assert tidied[200:250, 360:390].max() == 0
+    assert tidied[215:245, 300:306].max() < 40
+    assert tidied[215:250, 360:390].max() == 0
     assert (tidied[270:, 80:320] == 255).all()
     assert (tidied[:190] == alpha[:190]).all()
+
+
+def test_tidy_shoulders_eases_in_below_the_chin_so_hair_falling_past_it_has_no_step() -> None:
+    # Long hair falling past the chin is a thin strip too; cutting it right at the chin left a step.
+    alpha = np.zeros((400, 400), dtype=np.uint8)
+    alpha[250:, 60:340] = 255
+    alpha[150:250, 330:336] = 255  # a lock of hair falling past the chin
+    face = FaceGeometry(left_eye=(170, 110), right_eye=(230, 110), chin_y=190, left_x=130, right_x=270, nose_x=200)
+
+    lock = tidy_shoulders(alpha, face)[150:250, 330:336].mean(axis=1)
+
+    assert lock[:40].min() == 255
+    assert np.all(np.diff(lock[40:60]) <= 0) and lock[40:60].max() > lock[40:60].min() > 0
+    assert lock[80:95].max() < 40

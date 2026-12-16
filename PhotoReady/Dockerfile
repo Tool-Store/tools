@@ -6,7 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     MCP_TRANSPORT=streamable-http \
     MCP_HOST=0.0.0.0 \
-    MCP_PORT=8080
+    MCP_PORT=8080 \
+    NUMBA_CACHE_DIR=/app/.numba_cache \
+    NUMBA_NUM_THREADS=1
 
 WORKDIR /app
 
@@ -37,6 +39,9 @@ COPY *.py ./
 
 RUN useradd --create-home --uid 10001 photoready && chown -R photoready /app
 USER photoready
+
+# pymatting compiles its code on first import (about 27 s); doing it here keeps that off the first photo.
+RUN python -c "import pymatting"
 
 EXPOSE 8080
 CMD ["python", "server.py"]
