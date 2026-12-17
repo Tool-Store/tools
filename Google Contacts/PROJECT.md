@@ -18,6 +18,7 @@ This tool runs as an MCP server and integrates with the Tool Store platform for 
 ### MCP Functions
 - `create_contact` - Create a new contact with name, email, phone, and optional fields
 - `search_contacts` - Search contacts by query string with optional field filters
+- `list_contacts` - List all contacts page by page, sorted by first name
 - `get_contact` - Retrieve a specific contact by resource name
 - `update_contact` - Update an existing contact's information
 - `delete_contact` - Remove a contact by resource name

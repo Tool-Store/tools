@@ -13,11 +13,10 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
 
 # Copy files
 COPY server.py toolstore_client.py google_contacts.py ./
-COPY .env .env
 
 # Install deps
 RUN pip install --no-cache-dir \
-    mcp \
+    "mcp<2" \
     python-dotenv \
     requests \
     vobject \

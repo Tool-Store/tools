@@ -5,7 +5,7 @@ long_description: |
   An MCP tool that connects to your Google account (via Tool Store activation)
   to search, view, update, and delete contacts, retrieve today’s birthdays,
   and export contacts to CSV into Tool Store storage. Uses Google People API.
-version: "1.0.0"
+version: "1.0.3"
 content_rating: "everyone"
 
 categories:
@@ -64,6 +64,20 @@ functions:
           type: "string"
           description: "Page token for pagination."
       required: ["query"]
+
+  - name: "list_contacts"
+    description: "List all contacts in the user's Google Contacts, sorted by first name. Returns one page at a time with a nextPageToken for the next page."
+    actions:
+      - "list contacts"
+    parameters:
+      type: "object"
+      properties:
+        page_size:
+          type: "integer"
+          description: "Max contacts per page (default 100, max 1000)."
+        page_token:
+          type: "string"
+          description: "nextPageToken from the previous call, to fetch the next page."
 
   - name: "get_contact_details"
     description: "Get full details for a contact by resource name (e.g., people/c123)."

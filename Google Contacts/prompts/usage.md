@@ -13,6 +13,7 @@ General Guidance
 Actions
 - create contact: Provide any of `given_name`, `family_name`, `email`, `phone`, `birthday`, `photo_url`, `note`.
 - search contacts: Provide `query` text; optional `page_size` and `page_token` for pagination.
+- list contacts: Optional `page_size` (default 100, max 1000) and `page_token`; keep passing the returned `nextPageToken` to walk through every contact.
 - get contact details: Provide `resource_name`.
 - update contact: Provide `resource_name` plus any fields to change.
 - delete contact: Provide `resource_name`.

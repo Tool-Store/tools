@@ -181,6 +181,21 @@ def create_server() -> FastMCP:
         return [TextContent(type="text", text=str(data))]
 
     @server.tool()
+    def list_contacts(
+        page_size: int = 100,
+        page_token: Optional[str] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """List all contacts one page at a time, sorted by first name.
+
+        Pass the returned nextPageToken as page_token to fetch the next page.
+        """
+        ts_client = _toolstore_client_for_request(ctx)
+        client = _people_client(ts_client)
+        data = client.list_contacts(page_size=page_size, page_token=page_token)
+        return [TextContent(type="text", text=str(data))]
+
+    @server.tool()
     def get_contact_details(resource_name: str, ctx: Optional[Context] = None) -> List[TextContent]:
         """Get full details for the specified contact resource name."""
         ts_client = _toolstore_client_for_request(ctx)

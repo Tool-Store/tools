@@ -5,6 +5,7 @@ import requests
 
 
 PEOPLE_BASE = "https://people.googleapis.com/v1"
+CONNECTIONS_PAGE_SIZE_MAX = 1000
 
 
 class GooglePeopleClient:
@@ -228,38 +229,57 @@ class GooglePeopleClient:
 
         return updated
 
+    def list_contacts(self, page_size: int = 100, page_token: Optional[str] = None) -> Dict[str, Any]:
+        """List one page of the user's contacts, sorted by first name.
+
+        Returns `connections`, `nextPageToken` and `totalItems` from People API `people.connections.list`.
+        """
+        if page_size <= 0 or page_size > CONNECTIONS_PAGE_SIZE_MAX:
+            raise ValueError(f"page_size must be between 1 and {CONNECTIONS_PAGE_SIZE_MAX}")
+        return self._fetch_connections_page(
+            ["names", "emailAddresses", "phoneNumbers", "photos", "birthdays"],
+            page_size,
+            page_token,
+            sort_order="FIRST_NAME_ASCENDING",
+        )
+
     def list_all_connections(self, page_size: int = 500) -> Iterable[Dict[str, Any]]:
         """Iterate over all connections for people/me with selected fields."""
-        params = {
-            "resourceName": "people/me",
-            "pageSize": page_size,
-            "personFields": self._read_mask(
-                [
-                    "names",
-                    "emailAddresses",
-                    "phoneNumbers",
-                    "photos",
-                    "birthdays",
-                    "organizations",
-                    "biographies",
-                ]
-            ),
-        }
-        url = f"{PEOPLE_BASE}/people/me/connections"
+        person_fields = [
+            "names",
+            "emailAddresses",
+            "phoneNumbers",
+            "photos",
+            "birthdays",
+            "organizations",
+            "biographies",
+        ]
         page_token: Optional[str] = None
         while True:
-            q = dict(params)
-            if page_token:
-                q["pageToken"] = page_token
-            resp = self.session.get(url, params=q, timeout=30)
-            if not resp.ok:
-                raise RuntimeError(f"list connections failed: {resp.status_code} {resp.text}")
-            data = resp.json()
-            for person in (data.get("connections", []) or []):
-                yield person
+            data = self._fetch_connections_page(person_fields, page_size, page_token)
+            yield from data.get("connections", []) or []
             page_token = data.get("nextPageToken")
             if not page_token:
                 break
+
+    def _fetch_connections_page(
+        self,
+        person_fields: List[str],
+        page_size: int,
+        page_token: Optional[str] = None,
+        sort_order: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fetch a single page from People API `people.connections.list`."""
+        params: Dict[str, Any] = {"pageSize": page_size, "personFields": self._read_mask(person_fields)}
+        if page_token:
+            params["pageToken"] = page_token
+        if sort_order:
+            params["sortOrder"] = sort_order
+        url = f"{PEOPLE_BASE}/people/me/connections"
+        resp = self.session.get(url, params=params, timeout=30)
+        if not resp.ok:
+            raise RuntimeError(f"list connections failed: {resp.status_code} {resp.text}")
+        return resp.json()
 
     def update_contact_photo(self, resource_name: str, photo_url: str) -> Dict[str, Any]:
         """Update a contact's photo from a provided URL using updateContactPhoto.

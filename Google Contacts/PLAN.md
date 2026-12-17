@@ -4,7 +4,8 @@
 Maintain and enhance the Google Contacts MCP tool with reliable contact management capabilities through the Google People API, integrated with the Tool Store platform.
 
 ## Current state
-- MCP server operational with 9 functions and 2 resources
+- MCP server operational with 10 functions and 2 resources
+- `list_contacts` lists every contact page by page, sorted by first name
 - OAuth activation flow configured
 - Basic CRUD operations for contacts implemented
 - CSV/VCF export and import supported
