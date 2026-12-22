@@ -1,9 +1,52 @@
+import logging
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 import requests
+
+# Treat a token as expired slightly early so it doesn't lapse mid-request.
+_EXPIRY_BUFFER_SECONDS = 15
+
+
+def _parse_expiry_timestamp(exp_value: Any) -> Optional[float]:
+    """Parse expiry values from epoch seconds or ISO datetime strings."""
+    try:
+        return float(exp_value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        raw = str(exp_value).strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt_value = datetime.fromisoformat(raw)
+        if dt_value.tzinfo is None:
+            dt_value = dt_value.replace(tzinfo=timezone.utc)
+        return dt_value.timestamp()
+    except ValueError:
+        return None
+
+
+def _token_still_valid(exp_value: Any) -> bool:
+    # No stored expiry: trust the token; a 401 from the provider then forces a refresh.
+    if exp_value in (None, ""):
+        return True
+    exp_ts = _parse_expiry_timestamp(exp_value)
+    # Unknown expiry format: treat as expired so the refresh path runs.
+    if exp_ts is None:
+        return False
+    return time.time() < (exp_ts - _EXPIRY_BUFFER_SECONDS)
+
+
+def _expiry_from_refresh(fresh: Dict[str, Any]) -> Optional[str]:
+    if fresh.get("expiry") or fresh.get("expires_at"):
+        return str(fresh.get("expiry") or fresh.get("expires_at"))
+    expires_in = fresh.get("expires_in")
+    if isinstance(expires_in, (int, float)):
+        return str(time.time() + float(expires_in))
+    return None
 
 
 def _request_header(name: str) -> str:
@@ -158,119 +201,55 @@ class ToolStoreClient:
         data = resp.json()
         return data.get("data", data)
 
-    def get_oauth_access_token(self, provider: str = "google") -> str:
-        """Retrieve an OAuth access token for the provider from user data.
+    def get_oauth_access_token(self, provider: str = "google", force_refresh: bool = False) -> str:
+        """Return the provider's access token from user data, refreshing it when expired.
 
-        If an OAuth token endpoint is provided, this can be extended to perform a
-        token refresh. By default, this method only returns the stored access token.
-
-        Args:
-            provider: OAuth provider key in user data (default: "google").
-
-        Returns:
-            Access token string.
+        `force_refresh` skips the expiry check; use it after the provider rejected the stored token.
         """
         user_data = self.get_user_data()
-        oauth = user_data.get("oauth", {})
-        prov = oauth.get(provider, {})
+        stored = (user_data.get("oauth") or {}).get(provider) or {}
+        access_token = stored.get("access_token")
+        expiry = stored.get("expiry") or stored.get("expires_at")
 
-        def _parse_expiry_timestamp(exp_value: Any) -> Optional[float]:
-            """Parse expiry values from epoch seconds or ISO datetime strings."""
-            if exp_value in (None, ""):
-                return None
-            # 1) Numeric epoch seconds (int/float or numeric strings)
-            try:
-                return float(exp_value)
-            except Exception:
-                pass
-            # 2) ISO datetime (e.g. 2026-04-30T14:27:00Z / +00:00)
-            try:
-                raw = str(exp_value).strip()
-                if raw.endswith("Z"):
-                    raw = raw[:-1] + "+00:00"
-                dt_value = datetime.fromisoformat(raw)
-                if dt_value.tzinfo is None:
-                    dt_value = dt_value.replace(tzinfo=timezone.utc)
-                return dt_value.timestamp()
-            except Exception:
-                return None
-
-        def still_valid(exp_value: Any) -> bool:
-            # If provider does not send expiry, trust token until API says otherwise.
-            if exp_value in (None, ""):
-                return True
-            exp_ts = _parse_expiry_timestamp(exp_value)
-            # Conservative fallback: unknown expiry -> treat as expired, trigger refresh path.
-            if exp_ts is None:
-                return False
-            # Include a small buffer to avoid edge expiry.
-            return time.time() < (exp_ts - 15)
-
-        access_token = prov.get("access_token")
-        expiry = prov.get("expiry") or prov.get("expires_at")
-        refresh_token = prov.get("refresh_token")
-
-        if access_token and still_valid(expiry):
+        if access_token and not force_refresh and _token_still_valid(expiry):
             return access_token
-
-        # Try refresh if endpoint and refresh_token are available
-        if self.oauth_token_endpoint and refresh_token:
-            payload = {
-                "provider": provider,
-                "refresh_token": refresh_token,
-                "dev_slug": self.dev_slug,
-                "tool_slug": self.tool_slug,
-                "user_id": self.user_id,
-                "user_slug": self.user_slug,
-            }
-            resp = requests.post(
-                self.oauth_token_endpoint,
-                json=payload,
-                headers=self._auth_headers(),
-                timeout=30,
-            )
-            if not resp.ok:
-                raise RuntimeError(
-                    f"Token refresh failed: {resp.status_code} {resp.text}. Please re-connect your account."
-                )
-            fresh = resp.json() or {}
-            new_access = fresh.get("access_token") or fresh.get("id_token")
-            expires_in = fresh.get("expires_in")
-            new_expiry = None
-            if fresh.get("expiry"):
-                new_expiry = fresh.get("expiry")
-            elif fresh.get("expires_at"):
-                new_expiry = fresh.get("expires_at")
-            elif isinstance(expires_in, (int, float)):
-                new_expiry = str(time.time() + float(expires_in))
-
-            if not new_access:
-                raise RuntimeError(
-                    "Token refresh did not return access_token. Please re-connect your account."
-                )
-
-            # Persist updated tokens into user data if possible
-            prov_updated = dict(prov)
-            prov_updated["access_token"] = new_access
-            if new_expiry is not None:
-                prov_updated["expiry"] = str(new_expiry)
-            oauth_updated = dict(oauth)
-            oauth_updated[provider] = prov_updated
-            updated_doc = dict(user_data)
-            updated_doc["oauth"] = oauth_updated
-            try:
-                self.update_user_data(updated_doc)
-            except Exception:
-                # Non-fatal if we cannot persist
-                pass
-            return new_access
-
-        # No refresh path available
+        if self.oauth_token_endpoint and stored.get("refresh_token"):
+            return self._refresh_access_token(provider, user_data)
         if not access_token:
-            raise RuntimeError(
-                "Missing access token. Please connect your account in activation."
-            )
+            raise RuntimeError("Missing access token. Please connect your account in activation.")
         raise RuntimeError("Access token expired. Please re-connect your account.")
+
+    def _refresh_access_token(self, provider: str, user_data: Dict[str, Any]) -> str:
+        """Exchange the stored refresh token for a new access token and save it back to user data."""
+        oauth = dict(user_data.get("oauth") or {})
+        stored = dict(oauth.get(provider) or {})
+        payload = {
+            "provider": provider,
+            "refresh_token": stored.get("refresh_token"),
+            "dev_slug": self.dev_slug,
+            "tool_slug": self.tool_slug,
+            "user_id": self.user_id,
+            "user_slug": self.user_slug,
+        }
+        resp = requests.post(self.oauth_token_endpoint, json=payload, headers=self._auth_headers(), timeout=30)
+        if not resp.ok:
+            raise RuntimeError(f"Token refresh failed: {resp.status_code} {resp.text}. Please re-connect your account.")
+        fresh = resp.json() or {}
+        new_access = fresh.get("access_token") or fresh.get("id_token")
+        if not new_access:
+            raise RuntimeError("Token refresh did not return access_token. Please re-connect your account.")
+
+        stored["access_token"] = new_access
+        new_expiry = _expiry_from_refresh(fresh)
+        if new_expiry is not None:
+            stored["expiry"] = new_expiry
+        oauth[provider] = stored
+        try:
+            self.update_user_data({**user_data, "oauth": oauth})
+        except RuntimeError as exc:
+            # The new token still works for this call; it is just fetched again next time.
+            logging.getLogger(__name__).warning("Could not save refreshed token: %s", exc)
+        return new_access
 
     # ------------------------
     # Storage
@@ -303,7 +282,8 @@ class ToolStoreClient:
             )
         info = resp.json()
         upload_url = info.get("upload_url") or info.get("url")
-        storage_path = info.get("storage_path")
+        # The Dev API names this field file_path.
+        storage_path = info.get("file_path") or info.get("storage_path")
         if not upload_url:
             raise RuntimeError("Upload URL not returned by Tool Store.")
 
@@ -325,7 +305,10 @@ class ToolStoreClient:
     def get_download_url(self, file_name: str) -> str:
         """Get a presigned download URL for a file in Tool Store storage."""
         self._require_identities()
-        url = f"{self.api_base}/tool-storage/download/{self.dev_slug}/{self.tool_slug}/{self.user_slug}/{file_name}"
+        url = (
+            f"{self.api_base}/tool-storage/download/{self.dev_slug}/{self.tool_slug}/{self.user_slug}/"
+            f"{quote(file_name, safe='/')}"
+        )
         resp = requests.get(url, headers=self._auth_headers(), timeout=20)
         if not resp.ok:
             raise RuntimeError(f"Failed to get download URL: {resp.status_code} {resp.text}")

@@ -1,19 +1,25 @@
-import csv
-import datetime as dt
-import io
+import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from dotenv import load_dotenv
 
+from contact_answers import birthdays_answer, duplicates_answer, filtered_answer, search_answer
+from contact_files import decode_vcf_text, people_to_csv, people_to_vcf, read_vcards
+from contact_filters import ContactFilter, contact_filter_from_inputs
+from contact_import import import_vcards
+from date_inputs import birthday_window, today_in
+from google_contacts import SEARCH_PAGE_SIZE_MAX, GooglePeopleClient
+from safe_fetch import fetch_public_url
 from toolstore_client import ToolStoreClient
-from google_contacts import GooglePeopleClient
 
 # MCP server library (Model Context Protocol)
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.server import Context
 from mcp.types import TextContent
+
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 
 def _setup_logging() -> None:
@@ -22,88 +28,42 @@ def _setup_logging() -> None:
 
 
 def _people_client(ts: ToolStoreClient) -> GooglePeopleClient:
-    """Instantiate a People API client with a valid access token from Tool Store data."""
-    token = ts.get_oauth_access_token("google")
-    return GooglePeopleClient(token)
+    """People API client that refreshes the Google token once if Google rejects it."""
+    return GooglePeopleClient(
+        ts.get_oauth_access_token("google"),
+        refresh_token=lambda: ts.get_oauth_access_token("google", force_refresh=True),
+    )
 
 
-def _csv_bytes_from_people(people: List[Dict[str, Any]]) -> bytes:
-    """Create CSV bytes from a list of People API person objects."""
-    headers = [
-        "given_name",
-        "family_name",
-        "emails",
-        "phones",
-        "organization",
-        "title",
-        "birthday",
-        "photo_url",
-        "resource_name",
-        "notes",
-    ]
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(headers)
-    from google_contacts import GooglePeopleClient as GPC
-
-    for p in people:
-        writer.writerow(GPC.to_csv_row(p))
-    return buf.getvalue().encode("utf-8")
+def _json_text(data: Any) -> List[TextContent]:
+    return [TextContent(type="text", text=json.dumps(data, ensure_ascii=False, default=str))]
 
 
-def _vcf_bytes_from_people(people: List[Dict[str, Any]]) -> bytes:
-    """Create VCF (vCard 3.0) bytes from a list of People API person objects."""
-    import vobject
-
-    cards: List[str] = []
-    for person in people:
-        v = vobject.vCard()
-        names = person.get("names", [])
-        given = names[0].get("givenName") if names else ""
-        family = names[0].get("familyName") if names else ""
-        fn = (given + " " + family).strip() or given or family
-        v.add('n'); v.n.value = vobject.vcard.Name(family=family or '', given=given or '')
-        v.add('fn'); v.fn.value = fn or 'Unnamed'
-        for e in person.get("emailAddresses", []) or []:
-            if e.get("value"):
-                v.add('email'); v.email.type_param = 'INTERNET'; v.email.value = e['value']
-        for p in person.get("phoneNumbers", []) or []:
-            if p.get("value"):
-                v.add('tel'); v.tel.type_param = 'CELL'; v.tel.value = p['value']
-        orgs = person.get("organizations", []) or []
-        if orgs:
-            org = orgs[0]
-            if org.get("name"):
-                v.add('org'); v.org.value = [org['name']]
-            if org.get("title"):
-                v.add('title'); v.title.value = org['title']
-        bdays = person.get("birthdays", []) or []
-        if bdays:
-            date = bdays[0].get("date", {})
-            y = date.get("year"); m = date.get("month"); d = date.get("day")
-            if m and d:
-                if y:
-                    v.add('bday'); v.bday.value = f"{y:04d}-{m:02d}-{d:02d}"
-                else:
-                    v.add('bday'); v.bday.value = f"--{m:02d}-{d:02d}"
-        photos = person.get("photos", []) or []
-        if photos and photos[0].get("url"):
-            v.add('photo'); v.photo.value = photos[0]['url']; v.photo.type_param = 'URI'
-        cards.append(v.serialize())
-    text = "".join(cards)
-    return text.encode('utf-8')
+def _upload_export(ts: ToolStoreClient, file_name: str, content: bytes, content_type: str) -> dict:
+    """Upload an export and return its storage path plus a download link."""
+    info = ts.upload_file(file_name=file_name, content=content, content_type=content_type)
+    return {
+        "storage_path": info.get("storage_path"),
+        "file_name": file_name,
+        "content_type": content_type,
+        "download_url": ts.get_download_url(file_name),
+    }
 
 
-def _download_text_from_url(url: str) -> str:
-    import requests
-    resp = requests.get(url, timeout=60)
-    if not resp.ok:
-        raise RuntimeError(f"Failed to download file: {resp.status_code}")
-    # Try utf-8 fallback to latin-1
-    try:
-        return resp.content.decode(resp.encoding or 'utf-8')
-    except Exception:
-        return resp.content.decode('latin-1')
+def _export(
+    ts: ToolStoreClient,
+    contact_filter: ContactFilter,
+    applied: Dict[str, Any],
+    file_name: str,
+    content_type: str,
+    to_bytes: Callable[[List[Dict[str, Any]]], bytes],
+) -> Dict[str, Any]:
+    """Export the matching contacts and return a download link, or say that nothing matched."""
+    people = _people_client(ts).find_contacts(contact_filter)
+    if not people:
+        return {"contacts": 0, "filters": applied, "note": "No contacts matched these filters, so no file was created."}
+    info = _upload_export(ts, file_name, to_bytes(people), content_type)
+    return {**info, "contacts": len(people), "filters": applied}
 
 
 def create_server() -> FastMCP:
@@ -148,11 +108,15 @@ def create_server() -> FastMCP:
         birthday: Optional[str] = None,
         photo_url: Optional[str] = None,
         note: Optional[str] = None,
+        emails: Optional[List[str]] = None,
+        phones: Optional[List[str]] = None,
+        company: Optional[str] = None,
+        job_title: Optional[str] = None,
+        address: Optional[str] = None,
         ctx: Optional[Context] = None,
     ) -> List[TextContent]:
-        """Create a new contact with optional fields and photo."""
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
+        """Create one contact. At least one field is required; use create_contacts for several."""
+        client = _people_client(_toolstore_client_for_request(ctx))
         created = client.create_contact(
             given_name=given_name,
             family_name=family_name,
@@ -161,47 +125,79 @@ def create_server() -> FastMCP:
             birthday=birthday,
             photo_url=photo_url,
             note=note,
+            emails=emails,
+            phones=phones,
+            company=company,
+            job_title=job_title,
+            address=address,
         )
-        return [TextContent(type="text", text=str(created))]
+        return _json_text(created)
 
     @server.tool()
-    def search_contacts(
-        query: str,
-        page_size: int = 50,
-        page_token: Optional[str] = None,
-        ctx: Optional[Context] = None,
-    ) -> List[TextContent]:
-        """Search contacts by text query over names, emails, and phones.
+    def create_contacts(contacts: List[Dict[str, Any]], ctx: Optional[Context] = None) -> List[TextContent]:
+        """Create up to 200 contacts in one call; each item takes the same fields as create_contact except photo_url."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.create_contacts(contacts))
 
-        Returns a JSON listing of matches as text content.
-        """
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        data = client.search_contacts(query=query, page_size=page_size, page_token=page_token)
-        return [TextContent(type="text", text=str(data))]
+    @server.tool()
+    def search_contacts(query: str, page_size: int = 30, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Search contacts by the start of a name, nickname, email, phone or company (Google returns at most 30)."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        data = client.search_contacts(query=query, page_size=page_size)
+        return _json_text(search_answer(data, min(page_size, SEARCH_PAGE_SIZE_MAX)))
 
     @server.tool()
     def list_contacts(
         page_size: int = 100,
         page_token: Optional[str] = None,
+        sort_by: str = "first_name",
+        updated_from: Optional[str] = None,
+        updated_to: Optional[str] = None,
+        timezone: Optional[str] = None,
+        has_email: Optional[bool] = None,
+        has_phone: Optional[bool] = None,
+        has_name: Optional[bool] = None,
+        company: Optional[str] = None,
+        title: Optional[str] = None,
+        city: Optional[str] = None,
+        label: Optional[str] = None,
         ctx: Optional[Context] = None,
     ) -> List[TextContent]:
-        """List all contacts one page at a time, sorted by first name.
+        """List contacts page by page, or every contact matching filters in one reply.
 
-        Pass the returned nextPageToken as page_token to fetch the next page.
+        Filters: updated_from/updated_to (YYYY-MM-DD, by last-updated date in `timezone`; Google has no
+        created date), has_email/has_phone/has_name, company, title, city, label. Without filters,
+        pass the returned nextPageToken as page_token for the next page.
         """
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        data = client.list_contacts(page_size=page_size, page_token=page_token)
-        return [TextContent(type="text", text=str(data))]
+        contact_filter, applied = contact_filter_from_inputs(
+            updated_from=updated_from,
+            updated_to=updated_to,
+            timezone=timezone,
+            has_email=has_email,
+            has_phone=has_phone,
+            has_name=has_name,
+            company=company,
+            title=title,
+            city=city,
+            label=label,
+        )
+        if not contact_filter.is_empty() and page_token:
+            raise ValueError("page_token cannot be used with filters; filtered results come back in one reply.")
+        client = _people_client(_toolstore_client_for_request(ctx))
+        if contact_filter.is_empty():
+            return _json_text(client.list_contacts(page_size=page_size, page_token=page_token, sort_by=sort_by))
+        people = client.find_contacts(contact_filter, sort_by)
+        nearest = client.nearest_updated_after(contact_filter) if not people and contact_filter.updated_end else None
+        return _json_text(filtered_answer(people, applied, contact_filter.uses_dates(), nearest))
 
     @server.tool()
     def get_contact_details(resource_name: str, ctx: Optional[Context] = None) -> List[TextContent]:
-        """Get full details for the specified contact resource name."""
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        data = client.get_contact(resource_name)
-        return [TextContent(type="text", text=str(data))]
+        """Read every field of one known contact, including addresses, events and label names.
+
+        To find contacts by name use search_contacts; to filter many use list_contacts.
+        """
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.get_contact_with_labels(resource_name))
 
     @server.tool()
     def update_contact(
@@ -213,11 +209,19 @@ def create_server() -> FastMCP:
         birthday: Optional[str] = None,
         photo_url: Optional[str] = None,
         note: Optional[str] = None,
+        add_email: Optional[str] = None,
+        add_phone: Optional[str] = None,
+        company: Optional[str] = None,
+        job_title: Optional[str] = None,
+        address: Optional[str] = None,
+        remove_photo: bool = False,
         ctx: Optional[Context] = None,
     ) -> List[TextContent]:
-        """Update selected fields for a contact. Fields not provided are left unchanged."""
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
+        """Update selected fields for a contact and return it with the new values. Fields not provided are left unchanged.
+
+        email/phone replace the primary one and keep the others; add_email/add_phone add one more.
+        """
+        client = _people_client(_toolstore_client_for_request(ctx))
         updated = client.update_contact(
             resource_name=resource_name,
             given_name=given_name,
@@ -227,65 +231,188 @@ def create_server() -> FastMCP:
             birthday=birthday,
             photo_url=photo_url,
             note=note,
+            add_email=add_email,
+            add_phone=add_phone,
+            company=company,
+            job_title=job_title,
+            address=address,
+            remove_photo=remove_photo,
         )
-        return [TextContent(type="text", text=str(updated))]
+        return _json_text(updated)
 
     @server.tool()
     def delete_contact(resource_name: str, ctx: Optional[Context] = None) -> List[TextContent]:
         """Delete a contact by resource name."""
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
+        client = _people_client(_toolstore_client_for_request(ctx))
         client.delete_contact(resource_name)
-        return [TextContent(type="text", text="Deleted")]        
+        return _json_text({"deleted": resource_name})
 
     @server.tool()
-    def get_todays_birthdays(ctx: Optional[Context] = None) -> List[TextContent]:
-        """Return contacts whose birthdays are today (month/day)."""
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        today = (dt.datetime.utcnow()).date()
-        month = today.month
-        day = today.day
-        matches: List[Dict[str, Any]] = []
-        for person in client.list_all_connections():
-            bdays = person.get("birthdays", [])
-            if not bdays:
-                continue
-            date = bdays[0].get("date", {})
-            m = date.get("month")
-            d = date.get("day")
-            if m == month and d == day:
-                matches.append(person)
-        return [TextContent(type="text", text=str({"count": len(matches), "people": matches}))]
+    def delete_contacts(resource_names: List[str], confirm: bool = False, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Delete several contacts (up to 200). Without confirm it only returns the list that would be deleted.
 
-    @server.tool()
-    def export_contacts(file_name: Optional[str] = None, ctx: Optional[Context] = None) -> List[TextContent]:
-        """Export all contacts to CSV and upload to Tool Store storage.
-
-        Args:
-            file_name: Optional target file name. Defaults to `contacts-export.csv`.
-
-        Returns:
-            JSON payload containing storage metadata.
+        Show that list to the user and call again with confirm: true only after they agree.
         """
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        people: List[Dict[str, Any]] = list(client.list_all_connections())
-        csv_bytes = _csv_bytes_from_people(people)
-        fname = file_name or "contacts-export.csv"
-        info = ts_client.upload_file(file_name=fname, content=csv_bytes, content_type="text/csv")
-        return [TextContent(type="text", text=str(info))]
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.delete_contacts(resource_names, confirm))
 
     @server.tool()
-    def export_contacts_vcf(file_name: Optional[str] = None, ctx: Optional[Context] = None) -> List[TextContent]:
-        """Export all contacts to a VCF file and upload to Tool Store storage."""
+    def find_duplicates(ctx: Optional[Context] = None) -> List[TextContent]:
+        """Groups of contacts that share an email, phone number or name. Read-only; merging is merge_contacts."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(duplicates_answer(client.find_duplicates()))
+
+    @server.tool()
+    def merge_contacts(keep: str, merge: List[str], confirm: bool = False, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Merge contacts into `keep`: their emails, phones, addresses, companies, notes and labels are copied, then they are deleted.
+
+        Without confirm it only returns a preview of the merged contact. Call again with confirm: true after the user agrees.
+        """
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.merge_contacts(keep, merge, confirm))
+
+    @server.tool()
+    def list_labels(ctx: Optional[Context] = None) -> List[TextContent]:
+        """The user's labels (contact groups) with how many contacts each has. Use list_contacts with label to see who is in one."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        labels = client.list_labels()
+        answer: Dict[str, Any] = {"count": len(labels), "labels": labels}
+        if not labels:
+            answer["note"] = "No labels yet."
+        return _json_text(answer)
+
+    @server.tool()
+    def manage_label(action: str, label: str, new_name: Optional[str] = None, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Create, rename or delete a label. action is create, rename (needs new_name) or delete. Deleting keeps the contacts."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.manage_label(action, label, new_name))
+
+    @server.tool()
+    def update_label_members(
+        label: str,
+        add: Optional[List[str]] = None,
+        remove: Optional[List[str]] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """Add contacts to a label and/or remove them, by resource name (people/...)."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.update_label_members(label, add, remove))
+
+    @server.tool()
+    def find_other_contacts(
+        query: Optional[str] = None,
+        page_size: int = 100,
+        page_token: Optional[str] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """Other contacts: people the user emailed but never saved. With query, search them (max 30); without, list a page."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        if query:
+            limit = min(page_size, SEARCH_PAGE_SIZE_MAX)
+            return _json_text(search_answer(client.search_other_contacts(query, limit), limit))
+        page = client.list_other_contacts(page_size, page_token)
+        if not page.get("otherContacts"):
+            page["note"] = "No Other contacts found."
+        return _json_text(page)
+
+    @server.tool()
+    def save_other_contact(resource_name: str, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Save one Other contact (otherContacts/...) into the user's contacts and return the new contact."""
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(client.save_other_contact(resource_name))
+
+    @server.tool()
+    def get_todays_birthdays(timezone: Optional[str] = None, ctx: Optional[Context] = None) -> List[TextContent]:
+        """Return contacts whose birthday is today in the given IANA timezone (default UTC).
+
+        Pass the user's timezone, e.g. "Asia/Kolkata", so "today" matches their date.
+        """
+        today = today_in(timezone)
+        client = _people_client(_toolstore_client_for_request(ctx))
+        matches = client.birthdays_on(today)
+        answer: Dict[str, Any] = {"date": today.isoformat(), "count": len(matches), "people": matches}
+        if not matches:
+            answer["note"] = "No birthdays today."
+        return _json_text(answer)
+
+    @server.tool()
+    def get_upcoming_birthdays(
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        timezone: Optional[str] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """Birthdays between from_date and to_date (YYYY-MM-DD, inclusive; default today to 30 days ahead), soonest first.
+
+        Each entry has the name, the date it falls on, and the age turned when the birth year is known.
+        """
+        start, end = birthday_window(from_date, to_date, timezone)
+        client = _people_client(_toolstore_client_for_request(ctx))
+        return _json_text(birthdays_answer(client.upcoming_birthdays(start, end), start, end, timezone))
+
+    @server.tool()
+    def export_contacts(
+        file_name: Optional[str] = None,
+        updated_from: Optional[str] = None,
+        updated_to: Optional[str] = None,
+        timezone: Optional[str] = None,
+        has_email: Optional[bool] = None,
+        has_phone: Optional[bool] = None,
+        has_name: Optional[bool] = None,
+        company: Optional[str] = None,
+        title: Optional[str] = None,
+        city: Optional[str] = None,
+        label: Optional[str] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """Export all contacts, or those matching list_contacts filters, to CSV and return a download link (about 1 hour)."""
+        contact_filter, applied = contact_filter_from_inputs(
+            updated_from=updated_from,
+            updated_to=updated_to,
+            timezone=timezone,
+            has_email=has_email,
+            has_phone=has_phone,
+            has_name=has_name,
+            company=company,
+            title=title,
+            city=city,
+            label=label,
+        )
         ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
-        people: List[Dict[str, Any]] = list(client.list_all_connections())
-        vcf_bytes = _vcf_bytes_from_people(people)
-        fname = file_name or "contacts-export.vcf"
-        info = ts_client.upload_file(file_name=fname, content=vcf_bytes, content_type="text/vcard")
-        return [TextContent(type="text", text=str(info))]
+        name = file_name or "contacts-export.csv"
+        return _json_text(_export(ts_client, contact_filter, applied, name, "text/csv", people_to_csv))
+
+    @server.tool()
+    def export_contacts_vcf(
+        file_name: Optional[str] = None,
+        updated_from: Optional[str] = None,
+        updated_to: Optional[str] = None,
+        timezone: Optional[str] = None,
+        has_email: Optional[bool] = None,
+        has_phone: Optional[bool] = None,
+        has_name: Optional[bool] = None,
+        company: Optional[str] = None,
+        title: Optional[str] = None,
+        city: Optional[str] = None,
+        label: Optional[str] = None,
+        ctx: Optional[Context] = None,
+    ) -> List[TextContent]:
+        """Export all contacts, or those matching list_contacts filters, to VCF and return a download link (about 1 hour)."""
+        contact_filter, applied = contact_filter_from_inputs(
+            updated_from=updated_from,
+            updated_to=updated_to,
+            timezone=timezone,
+            has_email=has_email,
+            has_phone=has_phone,
+            has_name=has_name,
+            company=company,
+            title=title,
+            city=city,
+            label=label,
+        )
+        ts_client = _toolstore_client_for_request(ctx)
+        name = file_name or "contacts-export.vcf"
+        return _json_text(_export(ts_client, contact_filter, applied, name, "text/vcard", people_to_vcf))
 
     @server.tool()
     def import_contacts_vcf(
@@ -294,80 +421,22 @@ def create_server() -> FastMCP:
         limit: Optional[int] = None,
         ctx: Optional[Context] = None,
     ) -> List[TextContent]:
-        """Import contacts from a VCF file. Provide either a public file_url or a storage_file_name.
+        """Import contacts from a VCF file. Provide either a public https file_url or a storage_file_name.
 
-        Args:
-            file_url: Publicly accessible URL to a .vcf file.
-            storage_file_name: Path in Tool Store storage for the current user; the server will resolve a download URL.
-            limit: Optional maximum number of vCards to import (useful for testing).
+        Contacts that already exist (same email, phone, or name when neither is set) are skipped.
+        Returns counts of created, skipped and failed cards, and why any failed.
         """
-        ts_client = _toolstore_client_for_request(ctx)
-        client = _people_client(ts_client)
         if bool(file_url) == bool(storage_file_name):
-            raise RuntimeError("Provide exactly one of file_url or storage_file_name")
-        if storage_file_name:
-            resolved = ts_client.get_download_url(storage_file_name)
-            if not resolved:
-                raise RuntimeError("Could not resolve download URL for storage_file_name")
-            file_url = resolved
-        assert file_url is not None
-        text = _download_text_from_url(file_url)
-
-        import vobject
-        created: List[str] = []
-        count = 0
-        for v in vobject.readComponents(io.StringIO(text)):
-            if limit is not None and count >= limit:
-                break
-            count += 1
-            # Extract fields
-            given = family = email = phone = note = None
-            bday = None
-            photo_url = None
-            try:
-                if hasattr(v, 'n') and v.n.value:
-                    family = getattr(v.n.value, 'family', None)
-                    given = getattr(v.n.value, 'given', None)
-                if hasattr(v, 'email'):
-                    # v.email can be a list or single; v.contents['email'] is canonical
-                    emails = [c.value for c in v.contents.get('email', []) if getattr(c, 'value', None)]
-                    email = emails[0] if emails else None
-                if hasattr(v, 'tel'):
-                    tels = [c.value for c in v.contents.get('tel', []) if getattr(c, 'value', None)]
-                    phone = tels[0] if tels else None
-                if hasattr(v, 'bday') and getattr(v.bday, 'value', None):
-                    b = v.bday.value
-                    if hasattr(b, 'year') and hasattr(b, 'month') and hasattr(b, 'day'):
-                        if b.year:
-                            bday = f"{b.year:04d}-{b.month:02d}-{b.day:02d}"
-                        else:
-                            bday = f"--{b.month:02d}-{b.day:02d}"
-                    else:
-                        bday = str(b)
-                if hasattr(v, 'photo') and getattr(v.photo, 'value', None):
-                    # If the PHOTO is a URI, use it; skip embedded/base64
-                    val = v.photo.value
-                    if isinstance(val, str) and val.lower().startswith(('http://','https://')):
-                        photo_url = val
-                if hasattr(v, 'note') and getattr(v.note, 'value', None):
-                    note = str(v.note.value)
-            except Exception:
-                pass
-
-            res = client.create_contact(
-                given_name=given,
-                family_name=family,
-                email=email,
-                phone=phone,
-                birthday=bday,
-                photo_url=photo_url,
-                note=note,
-            )
-            rn = res.get('resourceName')
-            if rn:
-                created.append(rn)
-
-        return [TextContent(type="text", text=str({"created": len(created), "resource_names": created}))]
+            raise ValueError("Provide exactly one of file_url or storage_file_name.")
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be at least 1.")
+        ts_client = _toolstore_client_for_request(ctx)
+        source_url = file_url or ts_client.get_download_url(storage_file_name)
+        if not source_url:
+            raise RuntimeError(f"Could not get a download link for '{storage_file_name}' from Tool Store storage.")
+        cards = read_vcards(decode_vcf_text(fetch_public_url(source_url, max_bytes=MAX_IMPORT_BYTES)))
+        summary = import_vcards(_people_client(ts_client), cards, limit)
+        return _json_text({"cards_in_file": len(cards), **summary})
 
     return server
 

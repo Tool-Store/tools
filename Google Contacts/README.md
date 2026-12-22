@@ -1,7 +1,7 @@
 Google Contacts MCP Tool
 
 Overview
-- Provides Model Context Protocol (MCP) tools to search, read, update, delete, and export Google Contacts, including handling contact photos and today’s birthdays.
+- Provides Model Context Protocol (MCP) tools to search, filter, create, read, update, delete, import and export Google Contacts, including contact photos and today's and upcoming birthdays.
 - Integrates with the Tool Store Developer API for per-user data (OAuth token retrieval) and file storage (CSV exports).
 
 Key Features
@@ -17,8 +17,18 @@ Files
 - `.env`: Local override of env vars (do not commit secrets).
 - `server.py`: MCP server definition and tool implementations.
 - `google_contacts.py`: Google People API client wrappers.
+- `contact_files.py`: CSV/VCF export and vCard parsing.
+- `contact_import.py`: VCF import (skips duplicates, reports failures).
+- `birthdays.py`: Birthday parsing and matching.
+- `contact_filters.py`: Filters for listing and exporting contacts.
+- `contact_answers.py`: Reply shapes with match counts and notes.
+- `person_fields.py`: Reading and building contact fields.
+- `date_inputs.py`: Date and timezone inputs.
+- `duplicates.py`: Duplicate groups and merging.
+- `safe_fetch.py`: Safe download of user-supplied links (public https only).
 - `toolstore_client.py`: Tool Store Developer API client for user data and storage.
 - `prompts/usage.md`: Guidance for AIs on how to use the tool and actions.
+- `tests/`: Unit tests with mocked Google and Tool Store calls (`python -m pytest tests`).
   
 Additional Dependencies
 - `vobject` is used to read/write VCF files for import/export operations.

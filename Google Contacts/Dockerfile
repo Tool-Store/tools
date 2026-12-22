@@ -12,7 +12,7 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy files
-COPY server.py toolstore_client.py google_contacts.py ./
+COPY server.py toolstore_client.py google_contacts.py contact_files.py contact_import.py contact_filters.py contact_answers.py person_fields.py date_inputs.py birthdays.py duplicates.py safe_fetch.py ./
 
 # Install deps
 RUN pip install --no-cache-dir \
@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir \
     python-dotenv \
     requests \
     vobject \
+    tzdata \
     google-api-python-client \
     google-auth \
     google-auth-oauthlib

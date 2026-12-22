@@ -1,11 +1,11 @@
 name: "Google Contacts"
 slug: "google-contacts"
-short_description: "Manage your Google Contacts via MCP: search, read, update, delete, birthdays, export."
+short_description: "Manage your Google Contacts via MCP: search, filter, create, update, delete, birthdays, duplicates, labels, other contacts, import and export."
 long_description: |
   An MCP tool that connects to your Google account (via Tool Store activation)
   to search, view, update, and delete contacts, retrieve today’s birthdays,
   and export contacts to CSV into Tool Store storage. Uses Google People API.
-version: "1.0.3"
+version: "1.0.7"
 content_rating: "everyone"
 
 categories:
@@ -25,7 +25,7 @@ pricing:
 
 functions:
   - name: "create_contact"
-    description: "Create a new contact with optional fields and photo."
+    description: "Create one contact. At least one field is required. emails/phones add more than one value. If the photo cannot be set, the contact is still created and photo_error explains why. Use create_contacts to add several at once."
     actions:
       - "create contact"
     parameters:
@@ -37,18 +37,50 @@ functions:
           type: "string"
         email:
           type: "string"
+        emails:
+          type: "array"
+          items:
+            type: "string"
+          description: "More email addresses, added after email."
         phone:
           type: "string"
+        phones:
+          type: "array"
+          items:
+            type: "string"
+          description: "More phone numbers, added after phone."
+        company:
+          type: "string"
+        job_title:
+          type: "string"
+        address:
+          type: "string"
+          description: "Full address on one line, e.g. 12 MG Road, Pune 411001."
         birthday:
           type: "string"
-          description: "ISO date yyyy-mm-dd or --mm-dd"
+          description: "YYYY-MM-DD, or --MM-DD when the year is unknown."
         photo_url:
           type: "string"
-          description: "Public URL of the contact photo to set after creation."
+          description: "Public https:// link to the contact photo (max 10 MB)."
         note:
           type: "string"
+
+  - name: "create_contacts"
+    description: "Create up to 200 contacts in one call. Each item takes the create_contact fields except photo_url. Returns how many were created and, for each failed item, its position and the reason."
+    actions:
+      - "create contacts"
+    parameters:
+      type: "object"
+      properties:
+        contacts:
+          type: "array"
+          items:
+            type: "object"
+          description: "List of contacts, e.g. [{\"given_name\": \"Jane\", \"email\": \"jane@acme.com\", \"company\": \"Acme\"}]."
+      required: ["contacts"]
+
   - name: "search_contacts"
-    description: "Search contacts by text query over names, emails, phones. Returns a concise listing."
+    description: "Find contacts by text: the start of a name, nickname, email, phone number or company. Returns matched and the results. Google returns at most 30 and has no next page; when 30 come back the note says the list may be cut off, so use list_contacts with a filter instead. Cannot filter by date or missing fields."
     actions:
       - "search contacts"
     parameters:
@@ -56,17 +88,14 @@ functions:
       properties:
         query:
           type: "string"
-          description: "Search text; matches names, email addresses, phone numbers."
+          description: "Search text; matches names, nicknames, emails, phone numbers and companies."
         page_size:
           type: "integer"
-          description: "Max results per page (default 50, max 200)."
-        page_token:
-          type: "string"
-          description: "Page token for pagination."
+          description: "Max results (default 30, max 30)."
       required: ["query"]
 
   - name: "list_contacts"
-    description: "List all contacts in the user's Google Contacts, sorted by first name. Returns one page at a time with a nextPageToken for the next page."
+    description: "List contacts, or find every contact matching filters. Without filters: one page at a time with nextPageToken and totalItems (use for 'how many contacts' and 'list all'). With any filter: matched is the full count and contacts lists up to 200 matches in short form (name, emails, phones, companies, last updated), with the filters used and a note when none matched or the list was cut; use export_contacts for more, or get_contact_details for one contact's full details. Dates use the last-updated time because Google stores no created date: for 'contacts I added on a date' pass that date as updated_from and updated_to with the user's timezone and tell the user last updated was used; if that day has none, nearest_after lists the next ones. Cannot tell who added a contact, calls, messages or locations."
     actions:
       - "list contacts"
     parameters:
@@ -74,13 +103,47 @@ functions:
       properties:
         page_size:
           type: "integer"
-          description: "Max contacts per page (default 100, max 1000)."
+          description: "Max contacts per page without filters (default 100, max 1000)."
         page_token:
           type: "string"
-          description: "nextPageToken from the previous call, to fetch the next page."
+          description: "nextPageToken from the previous call. Not used with filters."
+        sort_by:
+          type: "string"
+          enum: ["first_name", "last_modified"]
+          description: "'first_name' (default) or 'last_modified' (most recently changed first)."
+        updated_from:
+          type: "string"
+          description: "First day to include, YYYY-MM-DD, by last-updated date."
+        updated_to:
+          type: "string"
+          description: "Last day to include, YYYY-MM-DD, by last-updated date."
+        timezone:
+          type: "string"
+          description: "User's IANA timezone for the dates, e.g. Asia/Kolkata (default UTC)."
+        has_email:
+          type: "boolean"
+          description: "true: only contacts with an email; false: only contacts without one."
+        has_phone:
+          type: "boolean"
+          description: "true: only contacts with a phone; false: only contacts without one."
+        has_name:
+          type: "boolean"
+          description: "true: only contacts with a name; false: only contacts without one."
+        company:
+          type: "string"
+          description: "Company name contains this text (any case)."
+        title:
+          type: "string"
+          description: "Job title contains this text (any case)."
+        city:
+          type: "string"
+          description: "Address contains this text, e.g. a city."
+        label:
+          type: "string"
+          description: "Label (contact group) name, e.g. Family."
 
   - name: "get_contact_details"
-    description: "Get full details for a contact by resource name (e.g., people/c123)."
+    description: "Read every field of one known contact by resource name (e.g. people/c123), including addresses, events, label names and last-updated time. To find a contact by name use search_contacts first; if more than one matches, show them and ask the user which one. To filter many contacts use list_contacts."
     actions:
       - "get contact details"
     parameters:
@@ -92,7 +155,7 @@ functions:
       required: ["resource_name"]
 
   - name: "update_contact"
-    description: "Update a contact’s fields by resource name. Merges provided fields."
+    description: "Update one contact by resource name and return it with the new values. Fields left out stay unchanged. email/phone replace the primary one and keep the others; add_email/add_phone add one more. company/job_title change only that part. remove_photo deletes the photo."
     actions:
       - "update contact"
     parameters:
@@ -107,20 +170,38 @@ functions:
           type: "string"
         email:
           type: "string"
+          description: "Replaces the primary email."
+        add_email:
+          type: "string"
+          description: "Adds one more email and keeps the existing ones."
         phone:
           type: "string"
+          description: "Replaces the primary phone."
+        add_phone:
+          type: "string"
+          description: "Adds one more phone and keeps the existing ones."
+        company:
+          type: "string"
+        job_title:
+          type: "string"
+        address:
+          type: "string"
+          description: "Replaces the primary address, on one line."
         birthday:
           type: "string"
-          description: "ISO date yyyy-mm-dd (no year allowed by Google is ok)."
+          description: "YYYY-MM-DD, or --MM-DD when the year is unknown."
         photo_url:
           type: "string"
-          description: "Public URL to a photo to set for the contact."
+          description: "Public https:// link to a photo for the contact (max 10 MB)."
+        remove_photo:
+          type: "boolean"
+          description: "true removes the contact's photo. Not with photo_url."
         note:
           type: "string"
       required: ["resource_name"]
 
   - name: "delete_contact"
-    description: "Delete a contact by resource name."
+    description: "Delete one contact by resource name. Show the user which contact will be deleted and wait for them to confirm first."
     actions:
       - "delete contact"
     parameters:
@@ -131,16 +212,158 @@ functions:
           description: "Google People resource name, e.g., people/c123."
       required: ["resource_name"]
 
-  - name: "get_todays_birthdays"
-    description: "Return contacts whose birthdays match today’s month and day."
+  - name: "delete_contacts"
+    description: "Delete several contacts (up to 200), e.g. all contacts with no email found with list_contacts. Without confirm it deletes nothing and returns the list that would be deleted: show it to the user and call again with the same resource_names and confirm: true only after they agree. Never delete from a guessed match."
     actions:
-      - "get todays birthdays"
+      - "delete contacts"
+    parameters:
+      type: "object"
+      properties:
+        resource_names:
+          type: "array"
+          items:
+            type: "string"
+          description: "Resource names to delete, e.g. [\"people/c123\", \"people/c456\"]."
+        confirm:
+          type: "boolean"
+          description: "false (default): preview only. true: delete, after the user has agreed."
+      required: ["resource_names"]
+
+  - name: "find_duplicates"
+    description: "Find possible duplicate contacts: groups that share an email, phone number or name, with what they share. Read-only. Google's own 'Merge and fix' suggestions are not available to apps, so the tool checks every contact itself. To merge a group, ask the user which contact to keep and use merge_contacts."
+    actions:
+      - "find duplicates"
     parameters:
       type: "object"
       properties: {}
 
+  - name: "merge_contacts"
+    description: "Merge duplicate contacts into one. The emails, phones, addresses, companies, websites, events, notes and labels of the merge contacts are copied into keep (a missing name or birthday is filled in), then the merge contacts are deleted. Photos are not copied. Without confirm it changes nothing and returns a preview of the merged contact: show it to the user and call again with confirm: true only after they agree."
+    actions:
+      - "merge contacts"
+    parameters:
+      type: "object"
+      properties:
+        keep:
+          type: "string"
+          description: "Resource name of the contact to keep, e.g. people/c123."
+        merge:
+          type: "array"
+          items:
+            type: "string"
+          description: "Resource names of the contacts to merge into keep and then delete (at most 10)."
+        confirm:
+          type: "boolean"
+          description: "false (default): preview only. true: merge, after the user has agreed."
+      required: ["keep", "merge"]
+
+  - name: "list_labels"
+    description: "List the user's labels (Google contact groups) with how many contacts each has. To see who is in a label use list_contacts with label."
+    actions:
+      - "list labels"
+    parameters:
+      type: "object"
+      properties: {}
+
+  - name: "manage_label"
+    description: "Create, rename or delete a label. Deleting a label keeps its contacts. Confirm with the user before deleting."
+    actions:
+      - "manage label"
+    parameters:
+      type: "object"
+      properties:
+        action:
+          type: "string"
+          enum: ["create", "rename", "delete"]
+        label:
+          type: "string"
+          description: "Label name, e.g. Family (for create: the new label's name)."
+        new_name:
+          type: "string"
+          description: "New name, for rename."
+      required: ["action", "label"]
+
+  - name: "update_label_members"
+    description: "Add contacts to a label and/or remove them. Returns how many were added and removed, and any resource names Google did not find."
+    actions:
+      - "update label members"
+    parameters:
+      type: "object"
+      properties:
+        label:
+          type: "string"
+          description: "Label name, e.g. Family."
+        add:
+          type: "array"
+          items:
+            type: "string"
+          description: "Resource names to add, e.g. [\"people/c123\"]."
+        remove:
+          type: "array"
+          items:
+            type: "string"
+          description: "Resource names to remove."
+      required: ["label"]
+
+  - name: "find_other_contacts"
+    description: "Other contacts: people the user emailed but never saved (Google keeps only their name, email and phone). With query, search them (at most 30; the note says when the list may be cut off). Without query, list one page with nextPageToken. Needs the user to have reconnected Google after this permission was added."
+    actions:
+      - "find other contacts"
+    parameters:
+      type: "object"
+      properties:
+        query:
+          type: "string"
+          description: "Start of a name, email or phone. Leave out to list."
+        page_size:
+          type: "integer"
+          description: "Max results (default 100, max 1000; search max 30)."
+        page_token:
+          type: "string"
+          description: "nextPageToken from the previous list call."
+
+  - name: "save_other_contact"
+    description: "Save one Other contact into the user's contacts (copies name, email and phone) and return the new contact."
+    actions:
+      - "save other contact"
+    parameters:
+      type: "object"
+      properties:
+        resource_name:
+          type: "string"
+          description: "Other contact resource name from find_other_contacts, e.g. otherContacts/c123."
+      required: ["resource_name"]
+
+  - name: "get_todays_birthdays"
+    description: "Return contacts whose birthday is today in the user's timezone, with a count and a note when there are none. Feb 29 birthdays show on Feb 28 in non-leap years. For this week, this month or the next 30 days use get_upcoming_birthdays."
+    actions:
+      - "get todays birthdays"
+    parameters:
+      type: "object"
+      properties:
+        timezone:
+          type: "string"
+          description: "User's IANA timezone, e.g. Asia/Kolkata (default UTC)."
+
+  - name: "get_upcoming_birthdays"
+    description: "Birthdays between two dates, soonest first, with name, the date it falls on and the age turned when the birth year is known. Default is today to 30 days ahead; the range can be up to 366 days. Checks every birthday on each contact."
+    actions:
+      - "get upcoming birthdays"
+    parameters:
+      type: "object"
+      properties:
+        from_date:
+          type: "string"
+          description: "First day, YYYY-MM-DD (default today)."
+        to_date:
+          type: "string"
+          description: "Last day, YYYY-MM-DD (default 30 days after from_date)."
+        timezone:
+          type: "string"
+          description: "User's IANA timezone, e.g. Asia/Kolkata (default UTC)."
+
   - name: "export_contacts"
-    description: "Export all contacts to CSV and upload to Tool Store storage. Returns storage path and download information."
+    description: "Export all contacts, or only those matching the list_contacts filters, to CSV in Tool Store storage. Returns how many were exported and a download link valid for about 1 hour. When nothing matches, no file is created and the note says so."
     actions:
       - "export contacts"
     parameters:
@@ -149,9 +372,32 @@ functions:
         file_name:
           type: "string"
           description: "Target CSV file name (default: contacts-export.csv)."
+        updated_from:
+          type: "string"
+          description: "First day, YYYY-MM-DD, by last-updated date."
+        updated_to:
+          type: "string"
+          description: "Last day, YYYY-MM-DD, by last-updated date."
+        timezone:
+          type: "string"
+          description: "User's IANA timezone for the dates (default UTC)."
+        has_email:
+          type: "boolean"
+        has_phone:
+          type: "boolean"
+        has_name:
+          type: "boolean"
+        company:
+          type: "string"
+        title:
+          type: "string"
+        city:
+          type: "string"
+        label:
+          type: "string"
 
   - name: "export_contacts_vcf"
-    description: "Export all contacts to a VCF file and upload to Tool Store storage."
+    description: "Export all contacts, or only those matching the list_contacts filters, to a VCF file in Tool Store storage. Returns how many were exported and a download link valid for about 1 hour. When nothing matches, no file is created and the note says so."
     actions:
       - "export contacts vcf"
     parameters:
@@ -160,9 +406,32 @@ functions:
         file_name:
           type: "string"
           description: "Target VCF file name (default: contacts-export.vcf)."
+        updated_from:
+          type: "string"
+          description: "First day, YYYY-MM-DD, by last-updated date."
+        updated_to:
+          type: "string"
+          description: "Last day, YYYY-MM-DD, by last-updated date."
+        timezone:
+          type: "string"
+          description: "User's IANA timezone for the dates (default UTC)."
+        has_email:
+          type: "boolean"
+        has_phone:
+          type: "boolean"
+        has_name:
+          type: "boolean"
+        company:
+          type: "string"
+        title:
+          type: "string"
+        city:
+          type: "string"
+        label:
+          type: "string"
 
   - name: "import_contacts_vcf"
-    description: "Import contacts from a VCF file. Provide either file_url or storage_file_name."
+    description: "Import contacts from a VCF file (max 10 MB). Provide either file_url or storage_file_name. Contacts that already exist (same email, phone, or name when neither is set) are skipped. Returns how many were created, skipped and failed, with the reason for each failure; if Google's rate limit is hit it stops and says to run the import again later."
     actions:
       - "import contacts vcf"
     parameters:
@@ -170,18 +439,13 @@ functions:
       properties:
         file_url:
           type: "string"
-          description: "Public URL to a .vcf file."
+          description: "Public https:// link to a .vcf file."
         storage_file_name:
           type: "string"
           description: "Path in Tool Store storage for the current user to import from."
         limit:
           type: "integer"
-          description: "Optional maximum number of contacts to import."
-
-resources:
-  - name: "contact_photos"
-    description: "Access URLs for contact photos returned by People API."
-    uri_template: "photos://{resource_name}"
+          description: "Optional maximum number of cards to import (at least 1)."
 
 activation:
   steps:
@@ -194,6 +458,7 @@ activation:
         scopes:
           - "https://www.googleapis.com/auth/contacts"
           - "https://www.googleapis.com/auth/contacts.readonly"
+          - "https://www.googleapis.com/auth/contacts.other.readonly"
         redirect_uri: "https://api.toolstore.com/oauth/callback"
     - type: "form"
       title: "Account Details"
@@ -223,6 +488,7 @@ processes:
           scopes:
             - "https://www.googleapis.com/auth/contacts"
             - "https://www.googleapis.com/auth/contacts.readonly"
+            - "https://www.googleapis.com/auth/contacts.other.readonly"
           redirect_uri: "https://api.toolstore.com/oauth/callback"
       - type: "form"
         title: "Account Details"
