@@ -35,10 +35,22 @@ async def test_resize_to_spec_saves_exact_jpeg(conversions: Conversions, fake_st
     result = await conversions.resize_to_spec("uploads/me.jpg", SizeSpec(600, 600, max_kb=150), FitMode.CROP)
 
     assert (result["file_name"], result["width_px"], result["height_px"]) == ("results/me-600x600.jpg", 600, 600)
+    assert "not checked" in result["note"]
     saved = fake_storage.files["results/me-600x600.jpg"]
     assert saved.content_type == "image/jpeg"
     assert len(saved.data) <= 150 * 1024
     assert Image.open(io.BytesIO(saved.data)).size == (600, 600)
+
+
+async def test_resize_to_spec_without_sizes_keeps_the_photo_size(
+    conversions: Conversions, fake_storage: FakeStorage
+) -> None:
+    fake_storage.add("uploads/me.png", to_bytes(noise_image(900, 600), "PNG"), "image/png")
+
+    result = await conversions.resize_to_spec("uploads/me.png", SizeSpec(None, None, max_kb=300), FitMode.CROP)
+
+    assert result["file_name"] == "results/me-900x600.jpg"
+    assert Image.open(io.BytesIO(fake_storage.files[result["file_name"]].data)).size == (900, 600)
 
 
 async def test_resize_to_spec_rejects_pdf(conversions: Conversions, fake_storage: FakeStorage) -> None:
@@ -57,6 +69,18 @@ async def test_compress_pdf_saves_smaller_copy(conversions: Conversions, fake_st
 
     assert result["file_name"] == f"results/scan-under-{target_kb}kb.pdf"
     assert len(fake_storage.files[result["file_name"]].data) <= target_kb * 1024
+    assert result["original_kb"] == round(len(scan) / 1024, 1)
+    assert "note" not in result
+
+
+async def test_compress_pdf_says_when_no_change_was_needed(conversions: Conversions, fake_storage: FakeStorage) -> None:
+    scan = img2pdf.convert(to_bytes(Image.new("RGB", (100, 100), "white")))
+    fake_storage.add("uploads/scan.pdf", scan, "application/pdf")
+
+    result = await conversions.compress_pdf("uploads/scan.pdf", 500)
+
+    assert result["note"] == "This PDF was already under 500 KB, so it was not changed."
+    assert fake_storage.files[result["file_name"]].data == scan
 
 
 async def test_make_id_photo_saves_photo_with_report(conversions: Conversions, fake_storage: FakeStorage) -> None:

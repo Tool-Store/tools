@@ -2,14 +2,9 @@ name: "PhotoReady"
 slug: "photoready"
 short_description: "Turn a phone photo into a form-ready ID photo, signature or PDF, without changing your face."
 long_description: |
-  PhotoReady turns a normal phone photo or scan into a file an official form accepts: US passport and
-  visa photos, India passport and UPSC photos, SSC and UPSC signatures, resized images and PDFs at the
-  exact pixels, file size and background the form asks for.
-  It only crops, straightens, resizes, compresses and replaces a busy background with white. The face
-  is never redrawn, smoothed or retouched, unlike AI image editors. Blurry, tilted, group or too-small
-  photos are refused with a clear reason to retake. Everything runs inside the tool with open-source
-  models; no outside image service is called. Files are deleted after 24 hours.
-version: "1.0.6"
+  PhotoReady turns a normal phone photo or scan into a file an official form accepts: US passport and visa photos, India passport and UPSC photos, SSC and UPSC signatures, and resized images or PDFs at the exact pixels, file size and background the form asks for. It only crops, straightens, resizes, compresses and replaces a busy background with white. Your face is never redrawn, smoothed or retouched. Blurry, tilted, group or too-small photos are refused with a clear reason to retake. Your photos are never sent to an outside AI service, and they are deleted after 24 hours.
+version: "1.0.9"
+author: "Adity Verma"
 content_rating: "everyone"
 
 categories:
@@ -121,7 +116,7 @@ functions:
       required: ["file_name", "preset"]
 
   - name: "resize_to_spec"
-    description: "Make a JPEG at exact pixels and within a KB range, for forms not covered by a preset. Never enlarges or changes the person."
+    description: "Make a JPEG within a KB range: exact pixels for forms not covered by a preset, or leave sizes out to just compress or convert a photo (e.g. HEIC to JPG). Plain resize: no face check or background change. Never enlarges or changes the person."
     actions:
       - "resize photo"
     parameters:
@@ -134,12 +129,12 @@ functions:
           type: "integer"
           minimum: 50
           maximum: 5000
-          description: "Exact output width in pixels."
+          description: "Exact output width in pixels; leave out to keep the shape."
         height_px:
           type: "integer"
           minimum: 50
           maximum: 5000
-          description: "Exact output height in pixels."
+          description: "Exact output height in pixels; leave out to keep the shape."
         max_kb:
           type: "integer"
           minimum: 5
@@ -153,11 +148,11 @@ functions:
         fit:
           type: "string"
           enum: ["crop", "pad"]
-          description: "'crop' fills the frame (edges trimmed); 'pad' keeps the whole photo on white."
-      required: ["file_name", "width_px", "height_px", "max_kb"]
+          description: "'crop' fills the frame, trimming edges but keeping a face whole; 'pad' keeps the whole photo on white."
+      required: ["file_name", "max_kb"]
 
   - name: "compress_pdf"
-    description: "Make a smaller copy of an uploaded PDF that fits under max_kb, keeping every page."
+    description: "Make a smaller copy of an uploaded PDF that fits under max_kb, keeping every page. Password-locked PDFs are refused."
     actions:
       - "compress pdf"
     parameters:
@@ -174,7 +169,7 @@ functions:
       required: ["file_name", "max_kb"]
 
   - name: "photos_to_pdf"
-    description: "Combine uploaded page photos into one PDF, in the given order."
+    description: "Combine uploaded photos and PDFs into one PDF in the given order (also merges PDFs)."
     actions:
       - "photos to pdf"
     parameters:
@@ -183,11 +178,11 @@ functions:
         file_names:
           type: "array"
           items: { type: "string" }
-          description: "Uploaded page photos in page order (1-20)."
+          description: "Uploaded photos and PDFs in page order (1-20 files)."
         page_size:
           type: "string"
           enum: ["fit", "a4", "letter"]
-          description: "'fit' sizes each page to its photo; 'a4' or 'letter' for paper."
+          description: "Photo pages only: 'fit' sizes each page to its photo; 'a4' or 'letter' for paper. PDF pages keep their own size."
         max_kb:
           type: "integer"
           minimum: 5

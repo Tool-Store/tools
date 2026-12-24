@@ -1,12 +1,21 @@
 import io
+from pathlib import Path
 
 import pytest
 from conftest import noise_image, to_bytes
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageStat
 
 import image_fit
-from image_fit import FitMode, SizeSpec, encode_jpeg, fit_image, open_image
+from image_fit import (
+    FitMode,
+    SizeSpec,
+    encode_jpeg,
+    fit_image,
+    open_image,
+    resize_exact,
+)
 
+FIXTURES = Path(__file__).parent / "fixtures"
 ORIENTATION_TAG = 0x0112
 GPS_TAG = 0x8825
 
@@ -104,3 +113,33 @@ def test_rejects_too_many_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValueError, match="too large"):
         open_image(to_bytes(noise_image(200, 200)))
+
+
+def test_size_spec_keeps_the_photo_shape_for_missing_sides() -> None:
+    assert SizeSpec(None, None, max_kb=100).pixels_for(4000, 3000) == (4000, 3000)
+    assert SizeSpec(800, None, max_kb=100).pixels_for(4000, 3000) == (800, 600)
+    assert SizeSpec(None, 300, max_kb=100).pixels_for(4000, 3000) == (400, 300)
+
+
+def test_crop_keeps_the_focus_point_in_frame() -> None:
+    # Red band at the top of a tall photo: a middle crop loses it, a crop around a point in it keeps it.
+    tall = Image.new("RGB", (400, 1200), "blue")
+    tall.paste((255, 0, 0), (0, 0, 400, 200))
+
+    middle = resize_exact(tall, 300, 300, FitMode.CROP)
+    around_top = resize_exact(tall, 300, 300, FitMode.CROP, focus=(200, 100))
+
+    assert middle.getpixel((150, 5)) == (0, 0, 255)
+    assert around_top.getpixel((150, 5)) == (255, 0, 0)
+
+
+def test_crop_keeps_a_face_near_the_top_of_a_tall_photo() -> None:
+    portrait = Image.open(FIXTURES / "one_person_frontal.jpg").convert("RGB")
+    tall = Image.new("RGB", (portrait.width, portrait.height * 3), "white")
+    tall.paste(portrait, (0, 0))
+    side = portrait.width // 2
+
+    result = fit_image(to_bytes(tall), SizeSpec(side, side, max_kb=500), FitMode.CROP)
+
+    # A middle crop would be blank wall; around the face it shows the person.
+    assert ImageStat.Stat(Image.open(io.BytesIO(result.data)).convert("L")).stddev[0] > 20

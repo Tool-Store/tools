@@ -13,21 +13,22 @@ renamed.
 ├─ toolstore_client.py   # Current user identity + Tool Store calls: storage (upload/download, list, delete), upload and download links
 ├─ file_store.py         # User files: safe names, read, save result + link, list, delete, 24 h cleanup
 ├─ conversions.py        # Every file action: read file -> convert in a worker thread -> save result -> report
-├─ image_fit.py          # Safe decode (HEIC, rotation, sRGB, no metadata) + exact pixels + JPEG quality search for a KB range
-├─ pdf_files.py          # Merge photos into a PDF; shrink a PDF (lossless first, then image re-encoding)
+├─ image_fit.py          # Safe decode (HEIC, rotation, sRGB, no metadata) + pixels (crop kept around a face) + JPEG quality search for a KB range
+├─ pdf_files.py          # Merge photos and PDFs into one PDF; shrink a PDF (lossless first, then image re-encoding)
 ├─ face_detect.py        # MediaPipe face points (window search for small faces), one-person rule, blink, eye shade, blur
 ├─ face_frame.py         # Tilt, head turn, top of head, crop box for a preset, "person cut off at photo edge or by straightening fill" (pure)
 ├─ cutout.py             # ISNet outline + selfie segmenter cross-check (fills light clothes, clears what is not the person), fades ghost patches, trims wall from the hair core, tidies the shoulder outline
 ├─ hair_matte.py         # alpha matting (pymatting) of the head outline: soft strands kept, wall between them removed, face kept solid
 ├─ edge_colour.py        # takes the old background's colour out of see-through hair edges before they go on white
 ├─ id_photo.py           # ID photo pipeline (straighten -> checks -> mask -> frame -> fit) and 4x6 print sheets
-├─ signature.py          # Find ink, crop, paper to white (or real paper if under minimum KB), size; UPSC line count
+├─ signature.py          # Find ink, drop ruled lines and stray marks, crop, paper to white, size; UPSC line count
 ├─ models/               # Model files, not committed: isnet-general-use.onnx, face_landmarker.task,
 │                        #   selfie_multiclass_256x256.tflite (the image downloads them, see Dockerfile)
 ├─ prompts/usage.md      # Guidance for AIs: upload flow, which function, pass on warnings, never work around refusals
 ├─ tests/                # One test_<file>.py per code file; fake storage + generated images in conftest.py;
 │  └─ fixtures/          # Public-domain NASA portraits (sources and licences in fixtures/README.md)
 ├─ tool-data.yaml        # Tool Store listing, functions, runtime_resources (2 GB, 1 CPU)
+├─ icon.png              # Catalog logo (512 x 512); the Tool Store publishes it from the upload zip
 ├─ Dockerfile            # Python 3.12 slim + libGL; models downloaded at build and SHA-256 checked; non-root
 ├─ .dockerignore         # Keeps .env, models/, tests/, quality_check/ out of the image
 ├─ README.md             # Overview, runtime needs, local run, packaging the upload zip

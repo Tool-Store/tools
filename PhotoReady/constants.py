@@ -25,6 +25,10 @@ UPLOAD_LINK_NEXT_STEP = (
     "Give this link to the user to open on their phone or computer and upload their photos or PDFs. "
     "When they say they are done, call list_my_files: their files are the names starting with uploads/."
 )
+NO_FILES_NOTE = (
+    "The user has no PhotoReady files (files are deleted after 24 hours). Call get_upload_link and give them the link."
+)
+MISSING_FILE_MESSAGE = "There is no file named {}. Use list_my_files to see your files."
 JPEG_CONTENT_TYPE = "image/jpeg"
 PDF_CONTENT_TYPE = "application/pdf"
 

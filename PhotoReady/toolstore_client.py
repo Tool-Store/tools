@@ -15,6 +15,7 @@ from constants import (
     FILE_TRANSFER_TIMEOUT_SECONDS,
     HTTP_TIMEOUT_SECONDS,
     MAX_INPUT_BYTES,
+    MISSING_FILE_MESSAGE,
     require_env,
 )
 
@@ -135,7 +136,7 @@ class StorageClient:
             f"{self._dev_api}/tool-download-links", json=body, headers=self._auth(), timeout=HTTP_TIMEOUT_SECONDS
         )
         if resp.status_code == 404:
-            raise FileNotFoundError(f"There is no file named {name}. Use list_my_files to see your files.")
+            raise FileNotFoundError(MISSING_FILE_MESSAGE.format(name))
         _raise_for_status(resp, "create a download link")
         return resp.json()
 
@@ -160,7 +161,7 @@ class StorageClient:
             f"{self._api}/download/{self._owner_path}/{quote(name)}", headers=self._auth(), timeout=HTTP_TIMEOUT_SECONDS
         )
         if resp.status_code == 404:
-            raise FileNotFoundError(f"There is no file named {name}. Use list_my_files to see your files.")
+            raise FileNotFoundError(MISSING_FILE_MESSAGE.format(name))
         _raise_for_status(resp, "find the file")
         return resp.json()
 

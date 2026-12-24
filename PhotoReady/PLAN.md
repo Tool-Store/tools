@@ -107,7 +107,7 @@ See `ARCHITECTURE_INDEX.md` for every file and what it does.
     cut-off 0.72.
   - Head turn measured after straightening: facing the camera 0.01-0.09, slight turn 0.15-0.17,
     angled pose 0.26; cut-off 0.20.
-  - A single thin signature on white is under UPSC's 20 KB minimum, so the real paper is kept then.
+  - A single thin signature on white is under UPSC's 20 KB minimum; the file is padded to it.
 - Check: 136 unit tests (including "person pixels unchanged") pass, `ruff check` clean; rendered
   results checked by eye for US visa (head 0.60, eyes 0.62), India passport (head 0.81) and UPSC
   (head 0.76)
@@ -344,6 +344,34 @@ Stage 1 runs locally; nothing is published until A-C are done.
 
 ### Other
 - Aadhaar masking, name and date printed on exam photos
+
+### Clear answers for every request
+- [x] `compress_pdf`: a password-locked PDF gets "locked with a password" instead of a raw error; a PDF
+  already under the limit says it was not changed, and every result shows `original_kb`
+- [x] `photos_to_pdf` also takes PDFs (merges them; PDF pages keep their size); an unreadable file is
+  named in the error
+- [x] `delete_my_files` refuses a file name that does not exist instead of reporting it deleted;
+  `list_my_files` and `delete_my_files` with no files tell the AI to send an upload link
+- [x] `resize_to_spec`: `width_px` and `height_px` optional (keep the photo's size or shape, for "compress
+  my photo" and HEIC to JPG); crop centred on the face when there is one, so a tall photo keeps the head;
+  result says it is a plain resize with no face or background check
+- [x] `prompts/usage.md`: what PhotoReady cannot do (retouching, colour backgrounds, text on photos, live
+  photo forms such as SSC, PDF to images)
+- Not added: an SSC photo preset. SSC takes a live photo on its own site and only uploads the signature
+  (SSC application notices, checked 2026-12-22)
+
+### Signature cleanup
+- [x] Always on white: a file under the form's minimum KB is padded (JPEG comment) instead of falling
+      back to the raw paper photo
+- [x] Stray marks far from the signature ignored, so one dot no longer shrinks the crop
+- [x] Dust size based on the pen's stroke width, so dots over letters and small strokes stay
+- [x] Ruled lines (3 or more page-wide lines) removed before finding ink, strokes across them rejoined
+- [x] Small signatures enlarged up to 3x; smaller than that is refused with "too small in the photo"
+- [x] Only ink on the sheet of paper is kept: a patterned cloth or table around it is no longer counted
+      as a second signature (paper found on a 1/16 copy of the raw photo, when a thick background
+      touches the photo edge)
+- Check: 205 unit tests pass, `ruff check` clean; before/after compared on `quality_check/inputs` and
+  generated photos (stray dot, i-dot, dark ruled lines, small and chat-app signatures)
 
 ## Risks
 

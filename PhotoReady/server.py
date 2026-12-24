@@ -53,7 +53,7 @@ def _register_file_tools(server: FastMCP, files: Callable[[], FileStore]) -> Non
     @server.tool()
     async def list_my_files() -> dict[str, Any]:
         """List the user's uploaded photos/PDFs and finished results, with size, age and when each is deleted."""
-        return {"files": await files().list_files()}
+        return await files().list_files()
 
     @server.tool()
     async def delete_my_files(
@@ -61,42 +61,53 @@ def _register_file_tools(server: FastMCP, files: Callable[[], FileStore]) -> Non
         delete_all: Annotated[bool, Field(description="True deletes every PhotoReady file of the user.")] = False,
     ) -> dict[str, Any]:
         """Delete one file, or all of the user's PhotoReady files now (they are deleted after 24 hours anyway)."""
-        return {"deleted": await files().delete(file_name=file_name, delete_all=delete_all)}
+        return await files().delete(file_name=file_name, delete_all=delete_all)
 
 
 def _register_conversion_tools(server: FastMCP, files: Callable[[], FileStore]) -> None:
     @server.tool()
     async def resize_to_spec(
         file_name: FileNameArg,
-        width_px: Annotated[PixelsArg, Field(description="Exact output width in pixels.")],
-        height_px: Annotated[PixelsArg, Field(description="Exact output height in pixels.")],
         max_kb: MaxKbArg,
+        width_px: Annotated[PixelsArg | None, Field(description="Exact output width in pixels; leave out to keep the shape.")]
+        = None,
+        height_px: Annotated[
+            PixelsArg | None, Field(description="Exact output height in pixels; leave out to keep the shape.")
+        ] = None,
         min_kb: Annotated[int, Field(ge=0, le=MAX_TARGET_KB, description="Smallest allowed file size in KB (0 = none).")] = 0,
         fit: Annotated[
-            FitMode, Field(description="'crop' fills the frame (edges trimmed); 'pad' keeps the whole photo on white.")
+            FitMode,
+            Field(description="'crop' fills the frame, trimming edges but keeping a face whole; 'pad' keeps the whole "
+                  "photo on white."),
         ] = FitMode.CROP,
     ) -> dict[str, Any]:
-        """Make a JPEG of an uploaded photo at exact pixels and within a KB range, for forms not covered by a preset.
-        Never enlarges a photo and never changes the person in it."""
+        """Make a JPEG of an uploaded photo within a KB range: exact pixels for a form not covered by a preset, or
+        leave both sizes out to just compress or convert it (e.g. HEIC to JPG) at its own size. A plain resize: it
+        does not check or frame the face or change the background. Never enlarges or changes the person."""
         spec = SizeSpec(width_px=width_px, height_px=height_px, max_kb=max_kb, min_kb=min_kb)
         return await Conversions(files()).resize_to_spec(file_name, spec, fit)
 
     @server.tool()
     async def compress_pdf(file_name: FileNameArg, max_kb: MaxKbArg) -> dict[str, Any]:
-        """Make a smaller copy of an uploaded PDF that fits under max_kb, keeping every page."""
+        """Make a smaller copy of an uploaded PDF that fits under max_kb, keeping every page. Password-locked PDFs
+        are refused."""
         return await Conversions(files()).compress_pdf(file_name, max_kb)
 
     @server.tool()
     async def photos_to_pdf(
         file_names: Annotated[
-            list[FileNameArg], Field(description=f"Uploaded page photos in page order (1-{MAX_PDF_PAGES}).")
+            list[FileNameArg], Field(description=f"Uploaded photos and PDFs in page order (1-{MAX_PDF_PAGES} files).")
         ],
-        page_size: Annotated[PageSize, Field(description="'fit' sizes each page to its photo; 'a4' or 'letter' for paper.")]
-        = PageSize.FIT,
+        page_size: Annotated[
+            PageSize,
+            Field(description="Photo pages only: 'fit' sizes each page to its photo; 'a4' or 'letter' for paper. "
+                  "PDF pages keep their own size."),
+        ] = PageSize.FIT,
         max_kb: Annotated[int | None, Field(ge=MIN_TARGET_KB, le=MAX_TARGET_KB, description="Optional size limit in KB.")]
         = None,
     ) -> dict[str, Any]:
-        """Combine uploaded page photos (e.g. a document photographed page by page) into one PDF, in the given order."""
+        """Combine uploaded photos and PDFs into one PDF in the given order: a page per photo (e.g. a document
+        photographed page by page) and every page of each PDF, so it also merges PDFs."""
         return await Conversions(files()).photos_to_pdf(file_names, page_size, max_kb)
 
 

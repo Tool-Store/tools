@@ -11,6 +11,10 @@ from pdf_files import PageSize, compress_pdf, photos_to_pdf
 A4_POINTS = (595.3, 841.9)
 
 
+def _named(photos: list[bytes]) -> list[tuple[str, bytes]]:
+    return [(f"uploads/page{n}.jpg", photo) for n, photo in enumerate(photos, 1)]
+
+
 def _page_sizes(pdf: bytes) -> list[tuple[float, float]]:
     with pikepdf.open(io.BytesIO(pdf)) as doc:
         boxes = [[float(v) for v in page.mediabox] for page in doc.pages]
@@ -20,15 +24,16 @@ def _page_sizes(pdf: bytes) -> list[tuple[float, float]]:
 def test_photos_to_pdf_keeps_order() -> None:
     photos = [to_bytes(Image.new("RGB", size, "white")) for size in ((300, 600), (600, 300), (400, 400))]
 
-    sizes = _page_sizes(photos_to_pdf(photos, PageSize.FIT))
+    pdf, pages = photos_to_pdf(_named(photos), PageSize.FIT)
+    sizes = _page_sizes(pdf)
 
-    assert len(sizes) == 3
+    assert len(sizes) == pages == 3
     (w0, h0), (w1, h1), (w2, h2) = sizes
     assert w0 < h0 and w1 > h1 and w2 == h2
 
 
 def test_photos_to_pdf_a4_pages() -> None:
-    pdf = photos_to_pdf([to_bytes(noise_image(500, 700))], PageSize.A4)
+    pdf, _ = photos_to_pdf(_named([to_bytes(noise_image(500, 700))]), PageSize.A4)
 
     assert _page_sizes(pdf)[0] == pytest.approx(A4_POINTS, abs=1)
 
@@ -36,22 +41,22 @@ def test_photos_to_pdf_a4_pages() -> None:
 def test_photos_to_pdf_meets_max_kb() -> None:
     photos = [to_bytes(noise_image(1500, 2000, seed=n)) for n in range(2)]
 
-    pdf = photos_to_pdf(photos, PageSize.A4, max_kb=400)
+    pdf, _ = photos_to_pdf(_named(photos), PageSize.A4, max_kb=400)
 
     assert len(pdf) <= 400 * 1024
     assert len(_page_sizes(pdf)) == 2
 
 
 def test_photos_to_pdf_refuses_unreachable_max_kb() -> None:
-    with pytest.raises(ValueError, match="under 5 KB"):
-        photos_to_pdf([to_bytes(noise_image(2000, 2000))], PageSize.FIT, max_kb=5)
+    with pytest.raises(ValueError, match="these 1 files under 5 KB"):
+        photos_to_pdf(_named([to_bytes(noise_image(2000, 2000))]), PageSize.FIT, max_kb=5)
 
 
 def test_photos_to_pdf_refuses_too_many_pages() -> None:
     page = to_bytes(Image.new("RGB", (60, 60), "white"))
 
     with pytest.raises(ValueError, match="at most 20"):
-        photos_to_pdf([page] * 21, PageSize.FIT)
+        photos_to_pdf(_named([page] * 21), PageSize.FIT)
 
 
 def test_photos_to_pdf_needs_a_photo() -> None:
@@ -108,3 +113,37 @@ def test_compress_pdf_explains_when_images_cannot_get_small_enough() -> None:
 def test_compress_pdf_rejects_non_pdf() -> None:
     with pytest.raises(ValueError, match="not a PDF"):
         compress_pdf(b"\xff\xd8 not a pdf" * 100, 1)
+
+
+def test_photos_to_pdf_merges_pdfs_with_photos() -> None:
+    two_pages = img2pdf.convert([to_bytes(noise_image(100, 100, seed=n)) for n in range(2)])
+    photo = to_bytes(Image.new("RGB", (300, 600), "white"))
+
+    pdf, pages = photos_to_pdf([("uploads/form.pdf", two_pages), ("uploads/id.jpg", photo)], PageSize.FIT)
+
+    assert pages == 3
+    assert len(_page_sizes(pdf)) == 3
+
+
+def test_photos_to_pdf_names_the_file_it_cannot_read() -> None:
+    page = to_bytes(Image.new("RGB", (60, 60), "white"))
+
+    with pytest.raises(ValueError, match="uploads/notes.txt: This file is not a photo"):
+        photos_to_pdf([("uploads/page1.jpg", page), ("uploads/notes.txt", b"plain text")], PageSize.FIT)
+
+
+def _locked_pdf() -> bytes:
+    buf = io.BytesIO()
+    with pikepdf.open(io.BytesIO(img2pdf.convert(to_bytes(noise_image(100, 100))))) as pdf:
+        pdf.save(buf, encryption=pikepdf.Encryption(user="secret", owner="secret"))
+    return buf.getvalue()
+
+
+def test_compress_pdf_explains_password_locked_pdf() -> None:
+    with pytest.raises(ValueError, match="locked with a password"):
+        compress_pdf(_locked_pdf(), 5)
+
+
+def test_photos_to_pdf_explains_password_locked_pdf() -> None:
+    with pytest.raises(ValueError, match="uploads/locked.pdf: This PDF is locked"):
+        photos_to_pdf([("uploads/locked.pdf", _locked_pdf())], PageSize.FIT)

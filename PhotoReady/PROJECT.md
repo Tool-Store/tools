@@ -29,10 +29,12 @@ third-party or paid image API is called.
   refused.
 - Lay out copies of an ID photo on a 4x6 sheet for cheap printing.
 - Find, crop and clean a signature photographed on paper; for UPSC, count the three signatures and
-  warn if the count is wrong. If a white background would fall under the form's minimum KB, the real
-  paper is kept.
-- Resize any image to custom pixels and KB range for forms not in the presets.
-- Compress a PDF under a size limit and merge page photos into one PDF.
+  warn if the count is wrong. The result is always on white; a file under the form's minimum KB is
+  padded to it without changing the picture.
+- Resize any image to custom pixels and KB range for forms not in the presets, keeping a face whole when
+  cropping; with no pixels given, only compress or convert it (e.g. HEIC to JPG) at its own size.
+- Compress a PDF under a size limit and merge photos and PDFs into one PDF.
+- Say plainly what happened: no files, already under the size limit, which file failed, locked PDFs.
 - List, and let the user delete, their files at any time.
 
 ## It should not
@@ -60,11 +62,11 @@ Photos
 - `make_id_photo` - ID photo for a preset (e.g. `us_visa`, `us_passport`, `in_passport`).
 - `make_print_sheet` - Copies of an ID photo on a 4x6 sheet.
 - `prepare_signature` - Signature cropped, cleaned and sized for a preset.
-- `resize_to_spec` - Any image to given pixels and KB range.
+- `resize_to_spec` - Any image to given pixels (optional) and KB range.
 
 PDFs
 - `compress_pdf` - PDF under a size limit.
-- `photos_to_pdf` - Page photos merged into one PDF, in the given order.
+- `photos_to_pdf` - Photos and PDFs merged into one PDF, in the given order.
 
 ## Presets (v1)
 

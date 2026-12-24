@@ -85,6 +85,14 @@ async def test_resize_to_spec_end_to_end(server, env_storage: FakeStorage) -> No
     assert _payload(result)["file_name"] == "results/me-600x600.jpg"
 
 
+async def test_resize_to_spec_keeps_own_size_when_sizes_are_left_out(server, env_storage: FakeStorage) -> None:
+    env_storage.add("uploads/me.jpg", to_bytes(noise_image(700, 500)))
+
+    result = await server.call_tool("resize_to_spec", {"file_name": "uploads/me.jpg", "max_kb": 240, "width_px": 350})
+
+    assert (_payload(result)["width_px"], _payload(result)["height_px"]) == (350, 250)
+
+
 async def test_rejects_out_of_range_size(server) -> None:
     with pytest.raises(ToolError):
         await server.call_tool("resize_to_spec", {"file_name": "uploads/me.jpg", "width_px": 10, "height_px": 600, "max_kb": 240})

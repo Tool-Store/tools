@@ -9,7 +9,7 @@ import id_photo
 import pdf_files
 import signature
 from constants import JPEG_CONTENT_TYPE, PDF_CONTENT_TYPE
-from file_store import FileStore, result_name
+from file_store import FileStore, result_name, to_kb
 from image_fit import FitMode, SizeSpec, fit_image
 from pdf_files import PageSize
 from presets import PhotoPreset, SignaturePreset
@@ -21,6 +21,10 @@ CHECK_BEFORE_USE = (
 )
 HOW_TO_PRINT = (
     "Print as a 4 x 6 inch (10 x 15 cm) photo at 100% scale (no 'fit to page'), then cut along the light grey lines."
+)
+PLAIN_RESIZE_NOTE = (
+    "Only resized and compressed: the face was not checked or framed and the background was not changed. For a "
+    "form's ID photo use make_id_photo with a preset if one fits (list_presets)."
 )
 
 
@@ -41,23 +45,26 @@ class Conversions:
     async def resize_to_spec(self, file_name: str, spec: SizeSpec, mode: FitMode) -> dict:
         source = await self._files.read(file_name)
         fitted = await _run(fit_image, source, spec, mode)
-        name = result_name(file_name, f"{spec.width_px}x{spec.height_px}", "jpg")
+        name = result_name(file_name, f"{fitted.width_px}x{fitted.height_px}", "jpg")
         saved = await self._files.save_result(name, fitted.data, JPEG_CONTENT_TYPE)
-        return {**saved, "width_px": fitted.width_px, "height_px": fitted.height_px}
+        return {**saved, "width_px": fitted.width_px, "height_px": fitted.height_px, "note": PLAIN_RESIZE_NOTE}
 
     async def compress_pdf(self, file_name: str, max_kb: int) -> dict:
         source = await self._files.read(file_name)
         smaller = await _run(pdf_files.compress_pdf, source, max_kb)
-        return await self._files.save_result(result_name(file_name, f"under-{max_kb}kb", "pdf"), smaller, PDF_CONTENT_TYPE)
+        name = result_name(file_name, f"under-{max_kb}kb", "pdf")
+        report = {**await self._files.save_result(name, smaller, PDF_CONTENT_TYPE), "original_kb": to_kb(len(source))}
+        if smaller is source:
+            report["note"] = f"This PDF was already under {max_kb} KB, so it was not changed."
+        return report
 
     async def photos_to_pdf(self, file_names: list[str], page_size: PageSize, max_kb: int | None) -> dict:
         # Check the page count before downloading anything.
         pdf_files.check_page_count(len(file_names))
-        photos = list(await asyncio.gather(*(self._files.read(name) for name in file_names)))
-        merged = await _run(pdf_files.photos_to_pdf, photos, page_size, max_kb)
-        name = result_name(file_names[0], f"{len(file_names)}-pages", "pdf")
-        saved = await self._files.save_result(name, merged, PDF_CONTENT_TYPE)
-        return {**saved, "pages": len(file_names)}
+        contents = await asyncio.gather(*(self._files.read(name) for name in file_names))
+        merged, pages = await _run(pdf_files.photos_to_pdf, list(zip(file_names, contents, strict=True)), page_size, max_kb)
+        saved = await self._files.save_result(result_name(file_names[0], f"{pages}-pages", "pdf"), merged, PDF_CONTENT_TYPE)
+        return {**saved, "pages": pages}
 
     async def make_id_photo(self, file_name: str, preset: PhotoPreset) -> dict:
         source = await self._files.read(file_name)
