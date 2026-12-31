@@ -21,7 +21,7 @@ renamed.
 ├─ hair_matte.py         # alpha matting (pymatting) of the head outline: soft strands kept, wall between them removed, face kept solid
 ├─ edge_colour.py        # takes the old background's colour out of see-through hair edges before they go on white
 ├─ id_photo.py           # ID photo pipeline (straighten -> checks -> mask -> frame -> fit) and 4x6 print sheets
-├─ signature.py          # Find ink, drop ruled lines and stray marks, crop, paper to white, size; UPSC line count
+├─ signature.py          # Find ink, drop ruled/margin lines and other-pen marks, crop, paper to white, size; UPSC line count
 ├─ models/               # Model files, not committed: isnet-general-use.onnx, face_landmarker.task,
 │                        #   selfie_multiclass_256x256.tflite (the image downloads them, see Dockerfile)
 ├─ prompts/usage.md      # Guidance for AIs: upload flow, which function, pass on warnings, never work around refusals

@@ -1,9 +1,10 @@
 import io
 
+import cv2
 import numpy as np
 import pytest
 from conftest import PAPER, signed_paper, signed_paper_image, to_bytes
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import signature
 from presets import signature_preset
@@ -89,9 +90,7 @@ def test_stray_dot_far_from_the_signature_is_ignored() -> None:
 def test_dot_over_a_letter_is_kept() -> None:
     page = signed_paper_image()
     ImageDraw.Draw(page).ellipse((1190, 590, 1198, 598), fill=(25, 25, 35))
-    gray = np.asarray(page.convert("L"))
-
-    ink = signature._ink_mask(gray)
+    ink, _ = signature._ink_mask(np.asarray(page))
 
     assert ink[588:601, 1188:1201].any()
 
@@ -107,6 +106,152 @@ def test_signature_touching_dark_ruled_lines_is_found() -> None:
     columns = _ink_columns(result.data)
     assert columns[0] < 709 * 0.15 and columns[-1] > 709 * 0.85
     assert np.median(_open(result.data)) > 245
+
+
+def _ruled_page(
+    ink: tuple[int, int, int], line: tuple[int, int, int], line_width: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Signature plus a stroke along one line, written over ruled paper; also the ink and line pixels drawn."""
+    signed = signed_paper_image(ink=ink)
+    rows = list(range(100, 1600, 110))
+    ImageDraw.Draw(signed).line([(1300, rows[7]), (1700, rows[7] + 2)], fill=ink, width=8)
+    drawn_ink = np.asarray(signed.convert("L")) < 128
+    ruled = signed_paper_image(ink=ink)
+    draw = ImageDraw.Draw(ruled)
+    for y in rows:
+        draw.line([(0, y), (2400, y)], fill=line, width=line_width)
+    # Pen ink lies on top of the printed lines.
+    page = Image.fromarray(np.where(drawn_ink[..., None], np.asarray(signed), np.asarray(ruled)))
+    # Phone photos are slightly soft, so line and ink edges fade into the paper.
+    page = page.filter(ImageFilter.GaussianBlur(1))
+    on_lines = np.zeros(drawn_ink.shape, bool)
+    for y in rows:
+        on_lines[y - line_width // 2 - 1 : y + line_width // 2 + 2] = True
+    return np.asarray(Image.open(io.BytesIO(to_bytes(page, quality=90))).convert("RGB")), drawn_ink, on_lines
+
+
+@pytest.mark.parametrize("ink", [(25, 25, 35), (30, 50, 160)], ids=["black", "blue"])
+@pytest.mark.parametrize("line_width", [10, 16])
+def test_ink_written_over_light_ruled_lines_is_kept(ink: tuple[int, int, int], line_width: int) -> None:
+    photo, drawn_ink, on_lines = _ruled_page(ink, (150, 170, 215), line_width)
+
+    found, _ = signature._ink_mask(photo)
+
+    # The result keeps strokes grown by a pixel for soft edges, so compare what ends up on the page.
+    shown = cv2.dilate(found.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    assert shown[drawn_ink & on_lines].mean() > 0.98
+    away_from_ink = on_lines & ~cv2.dilate(drawn_ink.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    assert found[away_from_ink].mean() < 0.001
+
+
+def test_light_ink_on_darker_lines_still_leaves_clean_paper() -> None:
+    photo, drawn_ink, on_lines = _ruled_page((70, 110, 210), (70, 70, 70), 4)
+
+    found, _ = signature._ink_mask(photo)
+
+    away_from_ink = on_lines & ~cv2.dilate(drawn_ink.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    assert found[away_from_ink].mean() < 0.001
+
+
+def test_red_ink_lighter_than_a_black_line_is_kept_by_its_colour() -> None:
+    photo, drawn_ink, on_lines = _ruled_page((200, 30, 50), (60, 60, 60), 6)
+
+    found, _ = signature._ink_mask(photo)
+
+    shown = cv2.dilate(found.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    assert shown[drawn_ink & on_lines].mean() > 0.98
+
+
+def test_margin_line_crossing_the_signature_is_removed() -> None:
+    page = signed_paper_image(ink=(200, 30, 50))
+    draw = ImageDraw.Draw(page)
+    for y in range(100, 1600, 110):
+        draw.line([(0, y), (2400, y)], fill=(90, 90, 100), width=4)
+    # A notebook's double margin, slightly bowed like a curled page, running through the signature's start.
+    for x in (560, 575):
+        draw.line([(x, 0), (x + 25, 800), (x, 1600)], fill=(200, 90, 200), width=4)
+
+    found, _ = signature._ink_mask(np.asarray(page))
+
+    columns = np.flatnonzero(found.any(axis=0))
+    assert columns[0] < 2400 * 0.25 and columns[-1] > 2400 * 0.75
+    assert not found[:400].any() and not found[1200:].any()
+
+
+def test_shade_on_the_page_is_not_taken_for_a_table() -> None:
+    page = signed_paper_image()
+    # A heavy scribble at the top edge looks like a table; the lower part of the page lies in shade.
+    ImageDraw.Draw(page).line([(1900, 0), (2100, 150), (2300, 0)], fill=(70, 70, 75), width=60)
+    shaded = np.asarray(page).astype(np.float64)
+    shaded[500:] *= 0.8
+
+    result = prepare_signature(to_bytes(Image.fromarray(shaded.astype(np.uint8))), signature_preset("in_ssc_signature"))
+
+    columns = _ink_columns(result.data)
+    assert columns[0] < 709 * 0.15 and columns[-1] > 709 * 0.85
+
+
+def test_faint_or_differently_coloured_marks_near_the_signature_are_dropped() -> None:
+    page = signed_paper_image(ink=(30, 50, 160))
+    draw = ImageDraw.Draw(page)
+    draw.line([(1950, 700), (2050, 760)], fill=(175, 175, 175), width=10)
+    draw.ellipse((1960, 880, 1976, 896), fill=(60, 60, 60))
+
+    found, _ = signature._ink_mask(np.asarray(page))
+
+    assert found[690:905, 1940:2060].sum() == 0
+    assert found[:, 480:1920].any(axis=0).mean() > 0.95
+
+
+def test_doodle_elsewhere_on_the_page_is_not_cropped_in() -> None:
+    page = signed_paper_image()
+    ImageDraw.Draw(page).line([(1000, 1450), (1250, 1380), (1450, 1460)], fill=(25, 25, 35), width=14)
+
+    found, _ = signature._ink_mask(np.asarray(page))
+
+    assert not found[1300:].any()
+
+
+def test_grey_smudge_stuck_to_red_ink_is_left_out() -> None:
+    page = signed_paper_image(ink=(200, 30, 50))
+    # A grey smudge touching the end of the stroke, so it is part of the same mark.
+    ImageDraw.Draw(page).ellipse((1890, 740, 2010, 800), fill=(120, 120, 120))
+    smudge = np.zeros((1600, 2400), bool)
+    smudge[745:796, 1935:2006] = True
+
+    found, _ = signature._ink_mask(np.asarray(page))
+
+    assert found[smudge].mean() < 0.05
+    assert found[:, 480:1900].any(axis=0).mean() > 0.95
+
+
+def test_pen_colour_tells_paled_red_ink_from_a_pink_margin() -> None:
+    # Lab a*, b* measured on a real red-pen photo: the main stroke, a small paled ink mark, a bit of pink margin,
+    # and a grey speck. All four are equally dark.
+    colours = [(158, 135), (148, 132), (146, 120), (130, 129)]
+    labels = np.zeros((10, 40), np.int32)
+    colour = np.zeros((10, 40, 2), np.float32)
+    for label, ab in enumerate(colours, start=1):
+        labels[:, label * 8 : label * 8 + 6] = label
+        colour[:, label * 8 : label * 8 + 6] = ab
+    stats = np.array([[0, 0, 40, 10, 0]] + [[label * 8, 0, 6, 10, 60] for label in range(1, 5)], np.int32)
+
+    same = signature._same_pen(np.arange(1, 5), 1, labels, stats, np.full((10, 40), 150, np.float32), colour)
+
+    assert same.tolist() == [True, True, False, False]
+
+
+def test_black_line_under_red_ink_is_repainted_in_the_ink_colour() -> None:
+    photo, drawn_ink, on_lines = _ruled_page((200, 30, 50), (40, 40, 40), 8)
+
+    pen_ink, under_ink = signature._ink_mask(photo)
+    painted = signature._repainted(photo, pen_ink, under_ink)
+
+    shown = cv2.dilate((pen_ink | under_ink).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    assert shown[drawn_ink & on_lines].mean() > 0.98
+    assert under_ink.any()
+    red_minus_green = painted[..., 0].astype(int) - painted[..., 1].astype(int)
+    assert np.median(red_minus_green[under_ink]) > 80
 
 
 def test_underline_is_part_of_the_signature() -> None:
@@ -187,3 +332,31 @@ def test_small_signature_is_enlarged_to_the_form_size() -> None:
 def test_refuses_signature_photographed_too_small() -> None:
     with pytest.raises(ValueError, match="too small in the photo"):
         prepare_signature(signed_paper(size=(240, 160)), signature_preset("in_ssc_signature"))
+
+
+def test_stroke_crossing_a_line_of_its_own_colour_stays_whole() -> None:
+    # Ink and lines alike in colour and darkness: only the stroke running past both sides of a line tells them apart.
+    photo, drawn_ink, on_lines = _ruled_page((25, 25, 35), (25, 25, 35), 4)
+
+    found, under = signature._ink_mask(photo)
+
+    # The stroke lying exactly along a line cannot be told from it here; only strokes crossing lines are checked.
+    crossing = drawn_ink & on_lines
+    crossing[850:900, 1280:1720] = False
+    shown = cv2.dilate((found | under).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    assert shown[crossing].mean() > 0.9
+    away_from_ink = on_lines & ~cv2.dilate(drawn_ink.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    assert found[away_from_ink].mean() < 0.001
+
+
+def test_black_line_at_the_edge_of_a_red_stroke_turns_white() -> None:
+    page = np.full((20, 20, 3), 235, np.uint8)
+    page[:, 8:12] = (200, 30, 50)
+    page[10, :8] = (40, 40, 40)
+    strokes = np.zeros((20, 20), bool)
+    strokes[:, 8:12] = True
+
+    cleaned = signature._white_edges(page, strokes, strokes)
+
+    assert (cleaned[10, 7] == 255).all()
+    assert (cleaned[:, 8:12] == page[:, 8:12]).all()

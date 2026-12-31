@@ -372,6 +372,53 @@ Stage 1 runs locally; nothing is published until A-C are done.
       touches the photo edge)
 - Check: 205 unit tests pass, `ruff check` clean; before/after compared on `quality_check/inputs` and
   generated photos (stray dot, i-dot, dark ruled lines, small and chat-app signatures)
+- [x] Ink written over ruled lines is kept. Removing a line used to erase all ink on it (and 3 px
+      around it) and only rejoined upright strokes, so shallow strokes and strokes along a line were
+      lost, and lines thicker than about 15 px broke every stroke. Now a pixel on the line that is
+      clearly darker than the line (read at its 75th percentile) stays as ink; if half the line looks
+      like ink, or a kept piece spans half the photo, the line is treated as line. The rejoin reach
+      grows with the line's thickness
+- Check: 210 unit tests pass, `ruff check` clean; 48 generated pages (4 inks x 4 line colours x 3
+  widths, blurred, noisy, JPEG): ink on lines kept went from 7-12% to 91-100% for dark ink on
+  light or grey lines, no case worse than before and no line left behind. Blue ink on dark lines
+  is still lost, as the two are equally dark
+- [x] Used notebook pages (checked on 3 real phone photos, red pen on black-ruled paper):
+  - Ink is also kept where it differs from the line in colour (Lab a*, b*), so red or blue ink lying
+    along a darker black line stays; this also fixed blue ink on dark lines
+  - The margin is removed like a ruled line, on the photo turned on its side (one line is enough);
+    before, a signature crossing it was joined to the photo edge and dropped
+  - Lines are found with a tilt allowance that grows with the photo (3.5% of a piece) and with short
+    gaps closed, so a bowed margin and dashed lines in shade are found
+  - A darker part of the photo counts as a table or cloth only below 60% of the paper's brightness
+    (tables measure about 0.3, shade on the page 0.7-0.9); before, shade on the lower half of a page
+    with a scribble at its edge was dropped as "off the paper", signature included
+  - Small marks near the signature are kept only if drawn with the same pen: at least 70% as dark as
+    the main stroke and within the ink colour distance, so pencil, dirt and dust specks are left out
+  - Marks count as the signature's body only from 25% of the main stroke's area (was 10%), so a
+    doodle elsewhere on the page no longer stretches the crop
+- Check: 215 unit tests pass, `ruff check` clean; the 3 real photos compared old vs new (one had the
+  signature dropped for pencil doodles, two had strokes cut at every line; now all three are clean);
+  the 48 generated pages now keep 80-100% of ink on lines in every case, none worse, no line left
+- [x] Red or blue pens: only pixels leaning at least 40% towards the pen's colour are kept, so black line
+      bits, grey smudges and dust stuck to the strokes are left out. Line pixels inside a stroke (pen
+      ink on both sides within 0.2% of the photo) are repainted with the average colour of the ink
+      around them instead of being cut, so strokes crossing a black line stay whole
+- [x] Same-pen check for red or blue pens uses the colour's direction: a mark must keep 40% of the pen's
+      colour and lean at most 8 (Lab a*, b*) off the line from grey to it. Ink paled by the paper stays
+      on that line; a pink margin (measured 12 off) does not. Black pens keep the plain distance rule
+- [x] The rejoin reach across an erased line goes back to the line's thickness; tying it to the
+      larger tilt allowance filled line pieces between nearby strokes
+- [x] A stroke crossing a line is kept whole where the dark run across the line is over twice the line's
+      own thickness, even where ink and line blend to an in-between colour (red over a pink margin)
+- [x] Red or blue pens, per pixel: at least 60% of the pen's colour (black line at a stroke's edge carries
+      about half), at most 12 sideways off its colour line, and no darker than the pen's darkest tenth
+      plus the line margin; failing pixels inside a stroke (pen ink on both sides within 0.3% of the
+      photo) are repainted, the rest dropped. Pixels just outside the strokes that are not the pen's
+      colour turn white, so the soft edge no longer copies black line beside a stroke
+- Check: 220 unit tests pass, `ruff check` clean; 3 real photos: photo 1 and 2 clean and unbroken,
+  photo 3 keeps 2-3 small breaks where its oval runs along a line; 48 generated pages keep 80-100% of
+  ink on lines (none lower than before); black-ink pages keep up to 42 px of line slivers at the edge
+  of steep strokes crossing thick lines (was none); about 1.2-1.4 s per 12 MP photo (was 0.7-0.8 s; work limited to the line strips, the ink and the signature box)
 
 ## Risks
 

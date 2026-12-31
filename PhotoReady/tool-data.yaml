@@ -3,7 +3,7 @@ slug: "photoready"
 short_description: "Turn a phone photo into a form-ready ID photo, signature or PDF, without changing your face."
 long_description: |
   PhotoReady turns a normal phone photo or scan into a file an official form accepts: US passport and visa photos, India passport and UPSC photos, SSC and UPSC signatures, and resized images or PDFs at the exact pixels, file size and background the form asks for. It only crops, straightens, resizes, compresses and replaces a busy background with white. Your face is never redrawn, smoothed or retouched. Blurry, tilted, group or too-small photos are refused with a clear reason to retake. Your photos are never sent to an outside AI service, and they are deleted after 24 hours.
-version: "1.0.9"
+version: "1.0.10"
 author: "Adity Verma"
 content_rating: "everyone"
 
