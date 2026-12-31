@@ -1,0 +1,11 @@
+.env
+.env.*
+.venv/
+ui/
+tests/
+prompts/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.md

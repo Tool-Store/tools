@@ -8,6 +8,7 @@ This file indexes active execution plans for tools in this repository. Each tool
 |------|------|--------|
 | Google Contacts | [Google Contacts/PLAN.md](./Google%20Contacts/PLAN.md) | Active |
 | Gmail | [Gmail/PLAN.md](./Gmail/PLAN.md) | Active |
+| Smart UI | [Smart UI/PLAN.md](./Smart%20UI/PLAN.md) | Active |
 
 ## Working with Tool Plans
 

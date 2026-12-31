@@ -8,6 +8,7 @@ This file indexes the Vibe Code tool definitions in this repository. The actual 
 |------|------------|----------------------|---------|
 | Google Contacts | [Google Contacts/PROJECT.md](./Google%20Contacts/PROJECT.md) | [Google Contacts/ARCHITECTURE_INDEX.md](./Google%20Contacts/ARCHITECTURE_INDEX.md) | [Google Contacts/PLAN.md](./Google%20Contacts/PLAN.md) |
 | Gmail | [Gmail/PROJECT.md](./Gmail/PROJECT.md) | [Gmail/ARCHITECTURE_INDEX.md](./Gmail/ARCHITECTURE_INDEX.md) | [Gmail/PLAN.md](./Gmail/PLAN.md) |
+| Smart UI | [Smart UI/PROJECT.md](./Smart%20UI/PROJECT.md) | [Smart UI/ARCHITECTURE_INDEX.md](./Smart%20UI/ARCHITECTURE_INDEX.md) | [Smart UI/PLAN.md](./Smart%20UI/PLAN.md) |
 
 ## Repository Purpose
 

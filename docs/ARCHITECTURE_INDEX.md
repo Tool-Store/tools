@@ -8,6 +8,7 @@ This file indexes tool-level architecture documentation. Each tool's architectur
 |------|-------------------|------------|
 | Google Contacts | [Google Contacts/ARCHITECTURE_INDEX.md](./Google%20Contacts/ARCHITECTURE_INDEX.md) | Python, MCP SDK, Google People API |
 | Gmail | [Gmail/ARCHITECTURE_INDEX.md](./Gmail/ARCHITECTURE_INDEX.md) | Python, MCP SDK, Gmail API v1 |
+| Smart UI | [Smart UI/ARCHITECTURE_INDEX.md](./Smart%20UI/ARCHITECTURE_INDEX.md) | Python, MCP SDK, React, Dev API (Firestore) |
 
 ## Repository Structure
 
