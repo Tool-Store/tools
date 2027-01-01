@@ -2,6 +2,7 @@ import { createContext, type RefObject, useContext, useEffect, useMemo, useRef, 
 import { type AppView, type Block, type ButtonBlock, errorMessage, flatten, type InputBlock, inputsIn } from "./app-view";
 import type { Connection } from "./connection";
 import { display, type Entry, evaluate, type Value } from "./formulas";
+import { sheetFileName, toSheet } from "./sheet";
 
 const REMEMBER_DELAY_MS = 500;
 
@@ -86,13 +87,24 @@ export function useSmartApp(connection: Connection, first: AppView, form: RefObj
       const isDone = button.action === "open_link"
         ? await connection.openLink(button.link!)
         : await connection.sendToChat?.(fill(button.message!));
-      if (!isDone) throw new Error("This chat app didn't allow that.");
+      requireAllowed(isDone);
     }, { button: button.label });
+  };
+
+  const exportEntries = (button: string) => {
+    const { saveFile } = connection;
+    return attempt(async () => {
+      // Without the mark, Excel misreads letters outside English.
+      if (saveFile) return requireAllowed(await saveFile(sheetFileName(recipe.title), `\uFEFF${toSheet(inputs, responses, ",")}`));
+      const copied = navigator.clipboard.writeText(toSheet(inputs, responses, "\t"));
+      requireAllowed(await copied.then(() => true, () => false));
+    }, { button, done: saveFile ? "Downloaded." : "Copied. Paste it into a spreadsheet." });
   };
 
   return {
     recipe, inputs, responses, values, editing, busy, status, canSave,
     canManage: view.can_manage, isShared: view.is_shared, shareLink: view.share_link, hasChat: connection.sendToChat !== null,
+    canSaveFiles: connection.saveFile !== null, exportEntries,
     resolve, fill, isShown, press,
     isTrue: (source: string) => Boolean(work(source)),
     setValue: (name: string, value: Value) => setValues((current) => ({ ...current, [name]: value })),
@@ -113,8 +125,8 @@ export function useSmartApp(connection: Connection, first: AppView, form: RefObj
         await change("remove_response", { response_id: entry.id });
         if (editing?.id === entry.id) setEditing(null);
       }),
-    share: (showsEntries: boolean, button: string) =>
-      attempt(async () => void (await change("share_app", { visitors_see_entries: showsEntries })), { button }),
+    share: (choices: { visitors_see_entries: boolean; email_me: boolean }, button: string) =>
+      attempt(async () => void (await change("share_app", choices)), { button }),
     stopSharing: (button: string) =>
       attempt(async () => void (await change("stop_sharing", {})), { button, done: "The link no longer works." }),
     reset: () =>
@@ -133,6 +145,10 @@ export function useSmartAppState(): SmartAppState {
   const state = useContext(SmartAppContext);
   if (!state) throw new Error("Blocks must be drawn inside a Smart UI app.");
   return state;
+}
+
+function requireAllowed(isAllowed: boolean | undefined): void {
+  if (!isAllowed) throw new Error("This chat app didn't allow that.");
 }
 
 function startValues(inputs: InputBlock[]): Values {

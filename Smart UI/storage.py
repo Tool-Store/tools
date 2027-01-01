@@ -1,6 +1,6 @@
 """Saves apps through Tool Store's Dev API, which keeps them in Firestore."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -43,6 +43,7 @@ class SharedApp(BaseModel):
 class AppSummary(BaseModel):
     app_id: str
     title: str
+    removal_date: date | None = None
 
 
 class ShareLink(BaseModel):
@@ -90,10 +91,10 @@ class AppStore:
         """Remove everything entered into an app, but keep the app."""
         return _app(self._client.as_user("DELETE", f"/smart-ui/apps/{_part(app_id)}/responses"))
 
-    def share_app(self, app_id: str, page: VisitorPage, *, shows_entries: bool) -> ShareLink:
+    def share_app(self, app_id: str, page: VisitorPage, *, shows_entries: bool, emails_owner: bool) -> ShareLink:
         """A new link; an earlier link stops working."""
         path = f"/smart-ui/apps/{_part(app_id)}/share"
-        body = {"shows_entries": shows_entries, "visitor_page": _plain(page)}
+        body = {"shows_entries": shows_entries, "emails_owner": emails_owner, "visitor_page": _plain(page)}
         return ShareLink(**self._client.as_user("PUT", path, body).json())
 
     def stop_sharing(self, app_id: str) -> SavedApp:

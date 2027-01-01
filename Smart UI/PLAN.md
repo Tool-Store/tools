@@ -23,7 +23,9 @@
 - [ ] 8. Test the new blocks in Claude, and the tool in ChatGPT.
 - [x] 9. Shared page on the Tool Store website (`/apps/...`): the app runs in a locked frame, visitors get a copy without private parts, a limit per visitor, and a way to report an app and turn it off.
   - After every UI change, copy `ui_dist/index.html` to `Webapp/public/smart-ui/app.html`.
-  - [ ] Remove unused apps after a warning.
+  - [x] The owner can download entries and get an email about new ones. The review team gets an email about an app's first report.
+  - [x] Unused apps are removed after 30 days, with a warning 7 days before: `python -m apps.dev_api.smart_ui_apps.cleanup_job --apply` in the backend.
+  - [ ] Run that script once a day on each environment.
 - [ ] 10. Import the tool and test everything again.
 
 ## Known limits

@@ -6,6 +6,7 @@ import {
 import { useEffect, useRef } from "react";
 import type { ChartBlock, InputBlock } from "./app-view";
 import { display, type Entry, toNumber } from "./formulas";
+import { Tally } from "./Tally";
 import { useSmartAppState } from "./useSmartApp";
 
 ChartJs.register(
@@ -14,36 +15,44 @@ ChartJs.register(
 );
 
 const MAX_SLICES = 8;
+const MAX_TALLY_ROWS = 10;
 
 type ChartData = { labels: string[]; series: { name: string; values: number[] }[] };
 
 export function Chart({ block }: { block: ChartBlock }) {
   const { resolve, responses, inputs } = useSmartAppState();
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const theme = useDocumentTheme();
   const group = inputs.find((field) => field.id === block.group_by);
   const data: ChartData = group
     ? groupEntries(block, group, responses)
     : { labels: block.labels, series: block.series.map(({ name, values }) => ({ name, values: values.map((value) => toNumber(resolve(value))) })) };
-  const drawn = JSON.stringify(data);
   const isEmpty = data.series.every(({ values }) => !values.some(Boolean));
-
-  useEffect(() => {
-    if (!canvas.current) return;
-    const chart = new ChartJs(canvas.current, chartConfig(block.kind, JSON.parse(drawn), readColours(canvas.current)));
-    return () => chart.destroy();
-  }, [block.kind, drawn, theme, isEmpty]);
+  const isTally = block.kind === "bar" && group !== undefined && data.labels.length <= MAX_TALLY_ROWS;
 
   return (
     <figure className="chart">
       <figcaption>{block.title}</figcaption>
-      {isEmpty ? <p className="words note">Nothing to show yet.</p> : (
-        <>
-          <div className="canvas"><canvas ref={canvas} role="img" aria-label={`${block.title}. The numbers are in the table below.`} /></div>
-          <Numbers data={data} />
-        </>
-      )}
+      {isEmpty && <p className="words note">Nothing to show yet.</p>}
+      {!isEmpty && isTally && <Tally rows={data.labels.map((label, index) => ({ label, amount: data.series[0].values[index] }))} />}
+      {!isEmpty && !isTally && <DrawnChart kind={block.kind} title={block.title} data={data} />}
     </figure>
+  );
+}
+
+function DrawnChart({ kind, title, data }: { kind: ChartBlock["kind"]; title: string; data: ChartData }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const theme = useDocumentTheme();
+  const drawn = JSON.stringify(data);
+
+  useEffect(() => {
+    const chart = new ChartJs(canvas.current!, chartConfig(kind, JSON.parse(drawn), readColours(canvas.current!)));
+    return () => chart.destroy();
+  }, [kind, drawn, theme]);
+
+  return (
+    <>
+      <div className="canvas"><canvas ref={canvas} role="img" aria-label={`${title}. The numbers are in the table below.`} /></div>
+      <Numbers data={data} />
+    </>
   );
 }
 

@@ -15,11 +15,11 @@ class ShareService:
         self._store = store
         self._local_url = local_url.rstrip("/")
 
-    def share(self, app_id: str, *, shows_entries: bool) -> AppView:
+    def share(self, app_id: str, *, shows_entries: bool, emails_owner: bool = False) -> AppView:
         """Make a link; an earlier link to the same app stops working."""
         app = self._store.get_app(app_id)
         page = make_visitor_page(app.recipe, shows_entries=shows_entries)
-        created = self._store.share_app(app_id, page, shows_entries=shows_entries)
+        created = self._store.share_app(app_id, page, shows_entries=shows_entries, emails_owner=emails_owner)
         # Tool Store's website opens the link; a local run opens it on this server instead.
         link = self._local_url + SHARE_PATH.format(token=created.token) if self._local_url else created.link
         return build_view(app).model_copy(update={"is_shared": True, "share_link": link})

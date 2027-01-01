@@ -9,6 +9,7 @@ export function Share() {
   const { isShared, shareLink, canSave, busy, status, share, stopSharing } = useSmartAppState();
   const [open, setOpen] = useState(false);
   const [showsEntries, setShowsEntries] = useState(false);
+  const [emailsMe, setEmailsMe] = useState(false);
   const [copied, setCopied] = useState(false);
   const link = useRef<HTMLInputElement>(null);
 
@@ -16,7 +17,7 @@ export function Share() {
 
   const create = async () => {
     setCopied(false);
-    await share(showsEntries, SHARE);
+    await share({ visitors_see_entries: showsEntries, email_me: emailsMe }, SHARE);
   };
   const copy = async () => {
     link.current?.select();
@@ -27,10 +28,16 @@ export function Share() {
     <section className="card stack share" aria-label="Share this app">
       <p className="note">Anyone with the link can use this app{canSave ? " and add entries" : ""}. Only you can change or reset it.</p>
       {canSave && (
-        <label className="switch">
-          <input type="checkbox" checked={showsEntries} onChange={(event) => setShowsEntries(event.target.checked)} />
-          <span>Visitors can see everyone's entries</span>
-        </label>
+        <div>
+          <label className="switch">
+            <input type="checkbox" checked={showsEntries} onChange={(event) => setShowsEntries(event.target.checked)} />
+            <span>Visitors can see everyone's entries</span>
+          </label>
+          <label className="switch">
+            <input type="checkbox" checked={emailsMe} onChange={(event) => setEmailsMe(event.target.checked)} />
+            <span>Email me about new entries, at most once an hour</span>
+          </label>
+        </div>
       )}
       {shareLink && (
         <div className="share-link">

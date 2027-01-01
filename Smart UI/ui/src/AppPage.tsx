@@ -25,8 +25,11 @@ export function AppPage({ connection, view }: { connection: Connection; view: Ap
   return (
     <SmartAppContext value={state}>
       <main className={`smart-app ${hasSidePanel ? "with-panel" : ""}`} data-accent={recipe.accent}>
-        <form ref={form} className="stack page" onKeyDown={pressFirstSaveButton}>
+        <header className="title-bar">
           <h1>{recipe.title}</h1>
+          {view.can_manage && <Share />}
+        </header>
+        <form ref={form} className="stack page" onKeyDown={pressFirstSaveButton}>
           {editing && (
             <div className="editing" role="status">
               <span>You're changing a saved entry.</span>
@@ -35,7 +38,6 @@ export function AppPage({ connection, view }: { connection: Connection; view: Ap
           )}
           <Blocks blocks={recipe.blocks} />
           {status && !status.button && <StatusLine />}
-          {view.can_manage && <Share />}
         </form>
         {hasSidePanel && (
           <aside className="stack panel">

@@ -71,9 +71,10 @@ class FakeStore:
     def clear_app(self, app_id: str) -> SavedApp:
         return self._change(app_id, responses=[], values={})
 
-    def share_app(self, app_id: str, page: VisitorPage, *, shows_entries: bool) -> ShareLink:
+    def share_app(self, app_id: str, page: VisitorPage, *, shows_entries: bool, emails_owner: bool) -> ShareLink:
         self._pages[app_id] = page
         self._change(app_id, is_shared=True, shows_entries=shows_entries)
+        self.emails_owner = emails_owner
         token = f"token{next(self._numbers)}"
         self._tokens = {token: app_id}
         return ShareLink(token=token, link=f"https://website.example/apps/{token}")

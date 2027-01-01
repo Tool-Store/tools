@@ -238,6 +238,9 @@ functions:
         visitors_see_entries:
           type: "boolean"
           description: "Let everyone with the link see all entries, e.g. for a poll. Keep it off for personal details."
+        email_me:
+          type: "boolean"
+          description: "Email the user, at most once an hour, when someone adds an entry. Turn it on only if they ask for it."
       required: ["app_id"]
 
   - name: "stop_sharing"

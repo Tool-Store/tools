@@ -1,10 +1,12 @@
 import json
+from datetime import date
 
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from constants import UI_MIME_TYPE, UI_RESOURCE_URI
 from server import create_server
+from storage import AppSummary
 
 
 @pytest.fixture
@@ -66,3 +68,22 @@ async def test_the_recipe_shown_by_open_app_can_be_changed_and_sent_back(server,
     assert changed.structuredContent["recipe"]["blocks"][1]["id"] == "email"
     assert broken.isError
     assert "blocks.0.input.label: Field required." in broken.content[0].text
+
+
+@pytest.mark.anyio
+async def test_the_owner_is_emailed_only_when_asked(server, store, poker):
+    async with create_connected_server_and_client_session(server) as client:
+        app_id = (await client.call_tool("create_app", poker)).structuredContent["app_id"]
+        await client.call_tool("share_app", {"app_id": app_id})
+        assert store.emails_owner is False
+        await client.call_tool("share_app", {"app_id": app_id, "email_me": True})
+        assert store.emails_owner is True
+
+
+@pytest.mark.anyio
+async def test_the_app_list_says_when_an_unused_app_goes(server, store, monkeypatch):
+    unused = AppSummary(app_id="a1", title="Poker", removal_date=date(2027, 2, 5))
+    monkeypatch.setattr(store, "list_apps", lambda: [unused])
+    async with create_connected_server_and_client_session(server) as client:
+        listed = await client.call_tool("list_my_apps", {})
+    assert "removed on 05 February 2027" in listed.content[0].text

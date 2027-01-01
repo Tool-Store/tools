@@ -11,6 +11,8 @@ export type Connection = {
   /** False when the chat app refuses. */
   openLink: (url: string) => Promise<boolean>;
   sendToChat: ((text: string) => Promise<boolean>) | null;
+  /** Null when the chat app can't save files. */
+  saveFile: ((name: string, text: string) => Promise<boolean>) | null;
 };
 
 /** Tool Store shows all functions as one tool and says its name here; the tool itself doesn't send it. */
@@ -32,7 +34,13 @@ export function chatConnection(app: App, mergedTool: string | null): Connection 
     },
     openLink: async (url) => !(await app.openLink({ url })).isError,
     sendToChat: async (text) => !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError,
+    saveFile: app.getHostCapabilities()?.downloadFile ? (name, text) => saveFile(app, name, text) : null,
   };
+}
+
+async function saveFile(app: App, name: string, text: string): Promise<boolean> {
+  const resource = { uri: `file:///${encodeURIComponent(name)}`, mimeType: "text/csv", text };
+  return !(await app.downloadFile({ contents: [{ type: "resource", resource }] })).isError;
 }
 
 export type OpenedApp = { view: AppView; connection: Connection };
@@ -48,6 +56,7 @@ function visitorConnection(addEntry: (answers: unknown) => Promise<AppView>): Co
       return true;
     },
     sendToChat: null,
+    saveFile: null,
   };
 }
 

@@ -22,7 +22,7 @@ from guide import BUILD_GUIDE
 from recipe import Accent, Recipe
 from share_page import register_share_page
 from sharing import ShareService
-from storage import AppStore
+from storage import AppStore, AppSummary
 from toolstore_client import ToolStoreClient
 
 UI_FILE = Path(__file__).parent / "ui_dist" / "index.html"
@@ -49,6 +49,10 @@ AccentArg = Annotated[Accent, Field(description="Colour of buttons and highlight
 VisitorsSeeEntriesArg = Annotated[
     bool, Field(description="Let everyone with the link see all entries, e.g. for a poll. Keep it off for personal details.")
 ]
+EmailMeArg = Annotated[
+    bool,
+    Field(description="Email the user, at most once an hour, when someone adds an entry. Turn it on only if they ask for it."),
+]
 
 
 def _result(text: str, view: AppView | None = None) -> CallToolResult:
@@ -63,6 +67,13 @@ async def _show(action: Callable[[], AppView]) -> CallToolResult:
 
 def _app_result(view: AppView) -> CallToolResult:
     return _result(view.as_text(), view)
+
+
+def _summary_line(app: AppSummary) -> str:
+    line = f"- {app.title} (app_id: {app.app_id})"
+    if app.removal_date:
+        line += f". Unused, so it will be removed on {app.removal_date:%d %B %Y}. Opening it keeps it. Tell the user."
+    return line
 
 
 async def _guard(action: Callable[[], CallToolResult]) -> CallToolResult:
@@ -110,8 +121,7 @@ def _register_app_tools(server: FastMCP, apps: AppService) -> None:
         """List the user's saved apps with their app_id. Use it to find an app the user mentions by name."""
 
         def list_apps() -> CallToolResult:
-            lines = [f"- {app.title} (app_id: {app.app_id})" for app in apps.list_all()]
-            return _result("\n".join(lines) or "You have no saved apps yet.")
+            return _result("\n".join(_summary_line(app) for app in apps.list_all()) or "You have no saved apps yet.")
 
         return await _guard(list_apps)
 
@@ -159,12 +169,14 @@ def _register_entry_tools(server: FastMCP, apps: AppService) -> None:
 
 def _register_share_tools(server: FastMCP, shares: ShareService) -> None:
     @server.tool()
-    async def share_app(app_id: AppIdArg, visitors_see_entries: VisitorsSeeEntriesArg = False) -> CallToolResult:
+    async def share_app(
+        app_id: AppIdArg, visitors_see_entries: VisitorsSeeEntriesArg = False, email_me: EmailMeArg = False
+    ) -> CallToolResult:
         """Make a link so other people can open the app without an account and add entries. They can't change, reset or
         delete anything. Making a new link stops the old one. Share only when the user asks, and give them the link."""
 
         def share() -> CallToolResult:
-            view = shares.share(app_id, shows_entries=visitors_see_entries)
+            view = shares.share(app_id, shows_entries=visitors_see_entries, emails_owner=email_me)
             seen = "can" if visitors_see_entries else "can't"
             return _result(f"Link to '{view.recipe.title}': {view.share_link}\nVisitors {seen} see saved entries.", view)
 

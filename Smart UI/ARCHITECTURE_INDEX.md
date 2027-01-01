@@ -26,6 +26,8 @@
 | `ui/src/InputField.tsx` | Draws each input type |
 | `ui/src/Entries.tsx` | Saved entries: list, table, board, edit, remove and reset |
 | `ui/src/Chart.tsx` | Charts and their number tables |
+| `ui/src/Tally.tsx` | Labelled bars for counted entries, such as poll results |
+| `ui/src/sheet.ts` | Turns saved entries into a file for spreadsheets |
 | `ui/src/app-view.ts` | Types matching `AppView` in `apps.py` |
 | `ui/src/styles.css` | Design tokens and styles |
 | `ui_dist/index.html` | Built page that `server.py` serves; never edit it by hand |

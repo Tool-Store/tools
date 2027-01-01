@@ -10,7 +10,7 @@ Choosing the action
 - A change such as "add a notes field": `open_app`, then `update_app` with the whole recipe. Keep existing input ids.
 - Questions about saved entries: `open_app` and answer from its text.
 - "Send this to my friends": `share_app`. Turn on visitors_see_entries only for things like polls, never when people
-  enter personal details.
+  enter personal details. Turn on email_me only if the user wants an email about new entries.
 
 After a result
 - If the app is on screen, reply in one or two sentences and don't list its fields.

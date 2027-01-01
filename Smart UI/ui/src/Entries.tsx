@@ -1,12 +1,15 @@
 import { useState } from "react";
 import type { EntriesBlock, InputBlock } from "./app-view";
-import { display, type Entry } from "./formulas";
+import { StatusLine } from "./Blocks";
+import { display, type Entry, type Value } from "./formulas";
 import { useSmartAppState } from "./useSmartApp";
+
+const EXPORT = "export";
 
 type EntriesProps = { title: string; view: EntriesBlock["view"]; groupBy: string | null };
 
 export function Entries({ title, view, groupBy }: EntriesProps) {
-  const { responses, inputs, reset, canManage } = useSmartAppState();
+  const { responses, inputs, reset, canManage, status } = useSmartAppState();
   const group = inputs.find((field) => field.id === groupBy);
   return (
     <>
@@ -19,9 +22,22 @@ export function Entries({ title, view, groupBy }: EntriesProps) {
       {responses.length > 0 && view === "list" && <EntryList entries={responses} fields={inputs} />}
       {view === "board" && group && <Board group={group} />}
       {canManage && responses.length > 0 && (
-        <Confirm label="Reset list" question={`Remove ${responses.length === 1 ? "the 1 entry" : `all ${responses.length} entries`}? This can't be undone.`} onConfirm={reset} />
+        <div className="entries-tools">
+          <ExportButton />
+          <Confirm label="Reset list" question={`Remove ${responses.length === 1 ? "the 1 entry" : `all ${responses.length} entries`}? This can't be undone.`} onConfirm={reset} />
+        </div>
       )}
+      {status?.button === EXPORT && <StatusLine />}
     </>
+  );
+}
+
+function ExportButton() {
+  const { exportEntries, canSaveFiles, busy } = useSmartAppState();
+  return (
+    <button type="button" className="quiet" disabled={busy} onClick={() => exportEntries(EXPORT)}>
+      {canSaveFiles ? "Download entries" : "Copy entries"}
+    </button>
   );
 }
 
@@ -41,7 +57,11 @@ function EntryItem({ entry, fields }: { entry: Entry; fields: InputBlock[] }) {
   return (
     <li className={isDone ? "entry done" : "entry"}>
       {first && <strong>{display(entry.answers[first.id])}</strong>}
-      {rest.map((field) => <span key={field.id}>{field.label}: {display(entry.answers[field.id])}</span>)}
+      {rest.length > 0 && (
+        <div className="answers">
+          {rest.map((field) => <Answer key={field.id} field={field} value={entry.answers[field.id]} />)}
+        </div>
+      )}
       <div className="entry-foot">
         {switches.map((field) => (
           <label key={field.id} className="tick">
@@ -58,6 +78,23 @@ function EntryItem({ entry, fields }: { entry: Entry; fields: InputBlock[] }) {
       </div>
     </li>
   );
+}
+
+function Answer({ field, value }: { field: InputBlock; value: Value }) {
+  // A picked option or a row of stars explains itself, so its label is only read out.
+  if (field.options.length > 0) {
+    const picked = Array.isArray(value) ? value : [display(value)];
+    return <span><span className="hidden-text">{field.label}: </span>{picked.map((option) => <span key={option} className="tag">{option}</span>)}</span>;
+  }
+  if (field.input_type === "rating") {
+    return (
+      <span>
+        <span className="hidden-text">{field.label}: {display(value)}</span>
+        <span className="given-stars" aria-hidden="true">{"★".repeat(Number(value))}</span>
+      </span>
+    );
+  }
+  return <span>{field.label}: {display(value)}</span>;
 }
 
 function EntryActions({ entry }: { entry: Entry }) {
